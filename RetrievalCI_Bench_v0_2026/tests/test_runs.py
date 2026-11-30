@@ -316,7 +316,7 @@ def test_create_run_can_normalize_trace_source_inside_run(tmp_path) -> None:
 
     run_dir = registry / manifest.run_id
     assert manifest.status == "succeeded"
-    assert manifest.inputs["trace_source"] == str(source_path)
+    assert manifest.inputs["trace_source"] == source_path.as_posix()
     assert manifest.summaries["normalized_trace_rows"] == 1
     assert set(manifest.digests) == {
         "normalized_trace_input",

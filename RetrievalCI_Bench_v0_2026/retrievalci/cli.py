@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -242,6 +243,22 @@ def _rag_compare_main(argv: list[str]) -> int:
         f"{check.metric} across {', '.join(check.checked_systems)} "
         f"(max drop {args.max_drop:.3f})"
     )
+    return 0
+
+
+def _sag_case_main(argv: list[str]) -> int:
+    from retrievalci.rag_eval.sag_case import SagCaseError, read_sag_case
+
+    parser = argparse.ArgumentParser(description="Read a content-free case projection from a SAG benchmark.")
+    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--case-id", required=True)
+    args = parser.parse_args(argv)
+
+    try:
+        case = read_sag_case(args.run_dir, args.case_id)
+    except SagCaseError as exc:
+        parser.error(str(exc))
+    print(json.dumps(case, indent=2, allow_nan=False))
     return 0
 
 
@@ -629,6 +646,8 @@ def main() -> None:
         raise SystemExit(_rag_report_traces_main(argv[2:]))
     if argv[:2] == ["rag", "compare"]:
         raise SystemExit(_rag_compare_main(argv[2:]))
+    if argv[:2] == ["rag", "sag-case"]:
+        raise SystemExit(_sag_case_main(argv[2:]))
     if argv[:2] == ["rag", "rejudge"]:
         raise SystemExit(_rag_rejudge_main(argv[2:]))
     if argv[:2] == ["report", "build"]:

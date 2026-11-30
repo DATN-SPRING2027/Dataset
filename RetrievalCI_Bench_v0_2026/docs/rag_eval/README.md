@@ -30,6 +30,16 @@ Three categories of local systems live under `retrievalci/rag_eval/systems/`:
 
 The runner writes JSON and Markdown reports. Markdown reports include a deterministic diagnosis section (leading system, likely bottleneck, weakest tier, recommended next experiment).
 
+## Inspect one native SAG benchmark case
+
+In the RetrievalCI directory, point the case reader at a directory from a completed native SAG run:
+
+```bash
+retrievalci rag sag-case --run-dir reports/20261126T150348Z-8438c6 --case-id qst_0004
+```
+
+The reader validates the run manifest, report and SAG diagnostics, then prints a content-free JSON projection of the SAG row. It reads only local artifacts. Document and citation scores retain their original benchmark meanings. Section counts use the recorded output, while section precision and recall remain unavailable because the native benchmark supplies document-level labels.
+
 ## CI gate
 
 Both workflows expose a regression-gate command:
