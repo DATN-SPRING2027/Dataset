@@ -1,5 +1,14 @@
 # Chạy và lưu hai benchmark SAG theo project
 
+> **⚠️ DEPRECATION & AUDIT NOTICE (Wave 3 / Wave 3.5 — `2026-12-14`):**
+> Các bảng tổng hợp benchmark lịch sử trước Wave 3 (tháng 10–11/2026, bao gồm **Universe B `95.66%` Macro `Recall@5` / `0.9797` `MRR@5`** trong `Dataset/reports/seven-projects-benchmark-*` và các báo cáo Pre-Retrieve A/B cũ) **ĐÃ BỊ NGỪNG SỬ DỤNG CHO MỌI BÁO CÁO / POSTER / BÀI BÁO (`DEPRECATED`)** do kiểm toán Wave 3 (`WAVE3_AI_RESEARCH_VALIDATION/02_DATASET_AUDIT.md`, `FINAL_ACCEPTANCE_REPORT.md`) phát hiện:
+> 1. **Rò rỉ nhãn vàng vào corpus (`53` corpus gold-leakage hits & cơ chế `D-01/D-02/D-03`):** `run_all_datasets_sag.py` cũ đã chèn nguyên văn câu hỏi/đáp án chuẩn/`mandatory_points` (`case_trace_by_lid`) vào toàn bộ `206/206` tài liệu doanh nghiệp, gộp multi-hop về 1 tài liệu và lọc post-hoc theo oracle.
+> 2. **Tái sử dụng cache im lặng (`CACHED_REPLAY`):** `301/326` (`92.3%`) truy vấn trong phép so sánh Pre-Retrieve A/B dùng lại kết quả cũ thay vì chạy live (`SAG-BENCH-002`).
+> 3. **Sai lệch metric & bất biến độ trễ:** Nghịch đảo `TTFT > E2E` (tới `4×` trên WixQA, vi phạm `SAG-BENCH-004`), lạm phát `Precision@K (Flex K)` (`+9.00 pp`), và `LLM Judge n_scored = 0`.
+>
+> **Chính sách bảo toàn lịch sử:** Toàn bộ nội dung và bản ghi cũ bên dưới cũng như các file JSON/MD trong `Dataset/reports/` **được giữ nguyên vẹn làm dấu vết kiểm toán (audit trail)** — tuyệt đối không xóa hoặc sửa số liệu lịch sử.
+> **Nguồn chân lý hiện hành (100% LIVE, 0 gold leakage, 0 cache replay):** Xem `WAVE3_AI_RESEARCH_VALIDATION/` (`EXP-RET-FULL-LIVE-20261213`, `sag@103df40`: Core-7 Micro `Recall@5 = 81.27%`, Macro-7 `82.82%`, Policy D `84.06%`, Public-3 `99.02%`, Enterprise-4 `70.58%`, `100%` ACL ABR `44/44 + 11/11`) và bộ chạy hồi quy Wave 3.5 tại `WAVE35_SAG_HARDENING/experiments/run_wave35_benchmark.py`.
+
 > **Cập nhật 2026-10-27:** Runner dùng API upload và schema `sag`; chỉ xác thực upload và xác nhận mapping scope được bypass cho benchmark. Một lượt smoke 8 file đã hoàn tất ingest, graph/tree và một câu hỏi; xem [kết quả](RetrievalCI_Bench_v0_2026/reports/20261027T132343Z-07ff89/smoke_result.json). Kết quả cũ không chứng minh protocol mới; xem [kiểm tra trước khi sửa](reports/e2e-realism-audit-20261027.md).
 
 Hai entrypoint chính thức trong dataset dùng chung `sag_benchmark_runtime.py`:
