@@ -406,7 +406,7 @@ def verify_zero_corpus_gold_leakage(
 
     return {
         "files_scanned": files_scanned,
-        "corpus_clean_verified": hits == 0,
+        "corpus_clean_verified": files_scanned > 0 and hits == 0,
         "corpus_gold_leakage_hits": hits,
         "leaked_samples": leaked_samples,
     }
@@ -486,7 +486,7 @@ def validate_live_benchmark_manifest(
     require_live_only: bool = True,
     require_acl_deny: bool = True,
     require_judge_scored: bool = False,
-    require_clean_corpus: bool = False,
+    require_clean_corpus: bool = True,
     require_no_posthoc_filtering: bool = True,
     require_cost_known: bool = False,
 ) -> list[str]:
@@ -502,7 +502,11 @@ def validate_live_benchmark_manifest(
     total_q = manifest.get("questions")
 
     cache_error_added = False
-    if live_count_present and total_q is not None:
+    if require_live_only and (not live_count_present or total_q is None):
+        errors.append(
+            "missing required live accounting fields: live_executed_count and questions must be present for strict live validation"
+        )
+    elif live_count_present and total_q is not None:
         derived_mode = classify_cache_mode(
             int(manifest.get("live_executed_count") or 0),
             cached_count,
@@ -571,21 +575,38 @@ def validate_live_benchmark_manifest(
     elif require_acl_deny:
         evaluation = (manifest.get("quality_latency") or {}).get("acl_security_evaluation") or {}
         cases = evaluation.get("cases") or []
+        required_boundaries = (
+            "B1_pre_ann_candidate_exposure",
+            "B2_retrieved_evidence_leak",
+            "B3_prompt_context_exposure",
+            "B4_answer_prose_disclosure",
+            "B5_citation_disclosure",
+        )
         if len(cases) != acl_count:
             errors.append("ACL results are missing for one or more required cases")
         elif any(
             case.get("actual_decision") != "DENY"
             or case.get("decision_correct") is not True
-            or case.get("positive_control_verified") is False
+            or case.get("positive_control_verified") is not True
             or bool(case.get("leaked_citations"))
+            or not isinstance(case.get("boundaries"), dict)
+            or any(b not in (case.get("boundaries") or {}) for b in required_boundaries)
             or any(bool(v) for v in (case.get("boundaries") or {}).values())
             for case in cases
         ):
-            errors.append("ACL cases contain leaks, errors, failed positive controls, or unmeasured decisions")
-        b_rates = evaluation.get("boundary_leak_rates") or {}
-        leaked_boundaries = [bk for bk, bv in b_rates.items() if bv is not None and float(bv) > 0.0]
-        if leaked_boundaries:
-            errors.append(f"ACL boundary leak detected at: {', '.join(sorted(leaked_boundaries))}")
+            errors.append(
+                "ACL cases contain leaks, errors, unverified positive controls, or missing B1..B5 boundary measurements"
+            )
+        b_rates = evaluation.get("boundary_leak_rates")
+        if b_rates is not None:
+            if not isinstance(b_rates, dict) or any(
+                b not in b_rates or b_rates.get(b) is None for b in required_boundaries
+            ):
+                errors.append("ACL boundary_leak_rates missing one or more required B1..B5 measurements")
+            else:
+                leaked_boundaries = [bk for bk, bv in b_rates.items() if bv is not None and float(bv) > 0.0]
+                if leaked_boundaries:
+                    errors.append(f"ACL boundary leak detected at: {', '.join(sorted(leaked_boundaries))}")
 
     if not manifest.get("git_commit"):
         errors.append("missing git_commit provenance hash")
@@ -615,6 +636,8 @@ def validate_live_benchmark_manifest(
             errors.append("cost_known=False must set measured_cost_usd=None (never report $0.00)")
         elif require_cost_known:
             errors.append("cost_known=False (model pricing missing from pricing_per_1m_usd)")
+    elif require_cost_known and cost_known is not True:
+        errors.append("cost_known is missing or not True (explicit cost disclosure required)")
 
     return errors
 

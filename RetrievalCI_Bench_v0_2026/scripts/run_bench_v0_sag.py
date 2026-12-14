@@ -28,6 +28,7 @@ from benchmark_quality import (
     ir_metrics,
     validate_latency_row,
     validate_live_benchmark_manifest,
+    verify_zero_corpus_gold_leakage,
 )
 from retrievalci.rag_eval.metrics import _aligned_metric_values, compute_row, paired_bootstrap_ci
 from retrievalci.rag_eval.runner import _aggregate, load_questions
@@ -271,10 +272,20 @@ async def async_main():
                 'acl_deny_cases_count': len(deny_acl_cases),
             },
         )
+        leakage_audit = verify_zero_corpus_gold_leakage(
+            files,
+            [q.model_dump(mode="json") for q in questions] + list(deny_acl_cases),
+        )
+        if not leakage_audit["corpus_clean_verified"]:
+            raise RuntimeError(
+                f"retrievalci_v0 corpus leakage check failed: files_scanned={leakage_audit['files_scanned']}, "
+                f"hits={leakage_audit['corpus_gold_leakage_hits']} ({leakage_audit['leaked_samples'][:5]})"
+            )
         BENCH_RUN.manifest['acl_deny_cases_count'] = len(deny_acl_cases)
         BENCH_RUN.manifest['allow_cache_replay'] = args.allow_cache_replay
-        BENCH_RUN.manifest['corpus_clean_verified'] = True
-        BENCH_RUN.manifest['corpus_gold_leakage_hits'] = 0
+        BENCH_RUN.manifest['corpus_files_scanned'] = int(leakage_audit['files_scanned'])
+        BENCH_RUN.manifest['corpus_clean_verified'] = bool(leakage_audit['corpus_clean_verified'])
+        BENCH_RUN.manifest['corpus_gold_leakage_hits'] = int(leakage_audit['corpus_gold_leakage_hits'])
         BENCH_RUN.manifest['post_hoc_harness_filtering_applied'] = False
         BENCH_RUN.manifest['live_executed_count'] = 0
         BENCH_RUN.manifest['cached_reused_count'] = 0

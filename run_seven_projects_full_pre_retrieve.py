@@ -22,7 +22,15 @@ for _s in (sys.stdout, sys.stderr):
 DATASET_ROOT = Path(__file__).resolve().parent
 BENCH_V0_ROOT = DATASET_ROOT / "RetrievalCI_Bench_v0_2026"
 VN_MTEB_ROOT = DATASET_ROOT / "VN_MTEB_RAG_Bench_2026"
-SAG_ROOT = DATASET_ROOT.parent / "sag-laya-integration" / "SAG"
+_DEFAULT_SAG_ROOT = DATASET_ROOT.parent / "sag-laya-integration" / "SAG"
+_WORKTREE_SAG_ROOT = (
+    DATASET_ROOT.parents[2] / "sag-laya-integration" / "SAG"
+    if len(DATASET_ROOT.parents) >= 3
+    else _DEFAULT_SAG_ROOT
+)
+SAG_ROOT = Path(os.environ["SAG_ROOT"]).resolve() if os.environ.get("SAG_ROOT") else (
+    _DEFAULT_SAG_ROOT if _DEFAULT_SAG_ROOT.is_dir() else _WORKTREE_SAG_ROOT
+)
 sys.path[:0] = [
     str(SAG_ROOT / "apps" / "api"),
     str(BENCH_V0_ROOT),
@@ -313,8 +321,9 @@ async def run_retrievalci_with_pre_retrieve(
     leakage_audit = verify_zero_corpus_gold_leakage(files, [q.model_dump(mode="json") for q in questions])
     if not leakage_audit["corpus_clean_verified"]:
         raise RuntimeError(f"[retrievalci_v0] Corpus leakage check failed: {leakage_audit['leaked_samples'][:5]}")
-    provenance["corpus_clean_verified"] = True
-    provenance["corpus_gold_leakage_hits"] = 0
+    provenance["corpus_files_scanned"] = int(leakage_audit["files_scanned"])
+    provenance["corpus_clean_verified"] = bool(leakage_audit["corpus_clean_verified"])
+    provenance["corpus_gold_leakage_hits"] = int(leakage_audit["corpus_gold_leakage_hits"])
 
     try:
         await bench_run.start(
@@ -332,8 +341,9 @@ async def run_retrievalci_with_pre_retrieve(
         bench_run.manifest["acl_deny_cases_count"] = len(deny_acl_cases)
         bench_run.manifest["allow_cache_replay"] = allow_cache_replay
         bench_run.manifest["dataset_provenance"] = provenance
-        bench_run.manifest["corpus_clean_verified"] = True
-        bench_run.manifest["corpus_gold_leakage_hits"] = 0
+        bench_run.manifest["corpus_files_scanned"] = int(leakage_audit["files_scanned"])
+        bench_run.manifest["corpus_clean_verified"] = bool(leakage_audit["corpus_clean_verified"])
+        bench_run.manifest["corpus_gold_leakage_hits"] = int(leakage_audit["corpus_gold_leakage_hits"])
         bench_run.manifest["post_hoc_harness_filtering_applied"] = False
         async with runtime.serve():
             if skip_index:
@@ -534,8 +544,15 @@ async def run_vn_mteb_with_pre_retrieve(
     live_executed_count = 0
     cached_reused_count = 0
     synthetic_latency_adjusted_count = 0
-    provenance["corpus_clean_verified"] = True
-    provenance["corpus_gold_leakage_hits"] = 0
+    leakage_audit = verify_zero_corpus_gold_leakage(files, list(questions) + list(deny_acl_cases))
+    if not leakage_audit["corpus_clean_verified"]:
+        raise RuntimeError(
+            f"vn_mteb corpus leakage check failed: files_scanned={leakage_audit['files_scanned']}, "
+            f"hits={leakage_audit['corpus_gold_leakage_hits']} ({leakage_audit['leaked_samples'][:5]})"
+        )
+    provenance["corpus_files_scanned"] = int(leakage_audit["files_scanned"])
+    provenance["corpus_clean_verified"] = bool(leakage_audit["corpus_clean_verified"])
+    provenance["corpus_gold_leakage_hits"] = int(leakage_audit["corpus_gold_leakage_hits"])
     try:
         await bench_run.start(
             files,
@@ -553,8 +570,9 @@ async def run_vn_mteb_with_pre_retrieve(
         bench_run.manifest["acl_deny_cases_count"] = len(deny_acl_cases)
         bench_run.manifest["allow_cache_replay"] = allow_cache_replay
         bench_run.manifest["dataset_provenance"] = provenance
-        bench_run.manifest["corpus_clean_verified"] = True
-        bench_run.manifest["corpus_gold_leakage_hits"] = 0
+        bench_run.manifest["corpus_files_scanned"] = int(leakage_audit["files_scanned"])
+        bench_run.manifest["corpus_clean_verified"] = bool(leakage_audit["corpus_clean_verified"])
+        bench_run.manifest["corpus_gold_leakage_hits"] = int(leakage_audit["corpus_gold_leakage_hits"])
         bench_run.manifest["post_hoc_harness_filtering_applied"] = False
         async with runtime.serve():
             if skip_index:
@@ -707,8 +725,9 @@ async def run_new_five_dataset_with_pre_retrieve(
             f"[{benchmark_key}] Corpus gold-leakage guard failed: "
             f"{leakage_audit['corpus_gold_leakage_hits']} hits ({leakage_audit['leaked_samples'][:5]})"
         )
-    provenance["corpus_clean_verified"] = True
-    provenance["corpus_gold_leakage_hits"] = 0
+    provenance["corpus_files_scanned"] = int(leakage_audit["files_scanned"])
+    provenance["corpus_clean_verified"] = bool(leakage_audit["corpus_clean_verified"])
+    provenance["corpus_gold_leakage_hits"] = int(leakage_audit["corpus_gold_leakage_hits"])
     allow_raw_by_id = {(c.get("case_id") or c.get("id")): c for c in allow_raw_cases}
     skip_index = await _configure_skip_or_ingest(benchmark_key, len(files))
     run_root = BENCH_V0_ROOT if benchmark_key == "wixqa_enterprise" else (DATASET_ROOT / ".materialized" / benchmark_key)
@@ -743,8 +762,9 @@ async def run_new_five_dataset_with_pre_retrieve(
         bench_run.manifest["allow_cache_replay"] = allow_cache_replay
         bench_run.manifest["split"] = split
         bench_run.manifest["dataset_provenance"] = provenance
-        bench_run.manifest["corpus_clean_verified"] = True
-        bench_run.manifest["corpus_gold_leakage_hits"] = 0
+        bench_run.manifest["corpus_files_scanned"] = int(leakage_audit["files_scanned"])
+        bench_run.manifest["corpus_clean_verified"] = bool(leakage_audit["corpus_clean_verified"])
+        bench_run.manifest["corpus_gold_leakage_hits"] = int(leakage_audit["corpus_gold_leakage_hits"])
         bench_run.manifest["post_hoc_harness_filtering_applied"] = False
         async with runtime.serve():
             if skip_index:

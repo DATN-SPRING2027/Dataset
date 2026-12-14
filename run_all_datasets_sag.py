@@ -38,7 +38,15 @@ for _stream in (sys.stdout, sys.stderr):
 
 DATASET_ROOT = Path(__file__).resolve().parent
 BENCH_V0_ROOT = DATASET_ROOT / "RetrievalCI_Bench_v0_2026"
-SAG_ROOT = DATASET_ROOT.parent / "sag-laya-integration" / "SAG"
+_DEFAULT_SAG_ROOT = DATASET_ROOT.parent / "sag-laya-integration" / "SAG"
+_WORKTREE_SAG_ROOT = (
+    DATASET_ROOT.parents[2] / "sag-laya-integration" / "SAG"
+    if len(DATASET_ROOT.parents) >= 3
+    else _DEFAULT_SAG_ROOT
+)
+SAG_ROOT = Path(os.environ["SAG_ROOT"]).resolve() if os.environ.get("SAG_ROOT") else (
+    _DEFAULT_SAG_ROOT if _DEFAULT_SAG_ROOT.is_dir() else _WORKTREE_SAG_ROOT
+)
 sys.path[:0] = [
     str(SAG_ROOT / "apps" / "api"),
     str(BENCH_V0_ROOT),
@@ -969,8 +977,9 @@ async def run_single_dataset(
             f"[{benchmark_key}] Corpus gold-leakage guard failed: "
             f"{leakage_audit['corpus_gold_leakage_hits']} hits ({leakage_audit['leaked_samples'][:5]})"
         )
-    provenance["corpus_clean_verified"] = True
-    provenance["corpus_gold_leakage_hits"] = 0
+    provenance["corpus_files_scanned"] = int(leakage_audit["files_scanned"])
+    provenance["corpus_clean_verified"] = bool(leakage_audit["corpus_clean_verified"])
+    provenance["corpus_gold_leakage_hits"] = int(leakage_audit["corpus_gold_leakage_hits"])
     raw_by_id = {(c.get("case_id") or c.get("id")): c for c in allow_raw_cases}
 
     target_project_id = default_benchmark_project_id(benchmark_key, DEFAULT_BENCHMARK_ORGANIZATION_ID)
@@ -1025,8 +1034,9 @@ async def run_single_dataset(
         )
         bench_run.manifest["split"] = split
         bench_run.manifest["dataset_provenance"] = provenance
-        bench_run.manifest["corpus_clean_verified"] = True
-        bench_run.manifest["corpus_gold_leakage_hits"] = 0
+        bench_run.manifest["corpus_files_scanned"] = int(leakage_audit["files_scanned"])
+        bench_run.manifest["corpus_clean_verified"] = bool(leakage_audit["corpus_clean_verified"])
+        bench_run.manifest["corpus_gold_leakage_hits"] = int(leakage_audit["corpus_gold_leakage_hits"])
         bench_run.manifest["post_hoc_harness_filtering_applied"] = False
         bench_run.manifest["acl_deny_cases_count"] = len(deny_acl_cases)
         bench_run.manifest["live_executed_count"] = 0

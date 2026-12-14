@@ -157,27 +157,59 @@ def test_manifest_gate_blocks_cache_replay_and_zero_acl_cases() -> None:
         "git_commit": "",
     }
     errors = validate_live_benchmark_manifest(bad_manifest)
-    assert len(errors) == 3
+    assert len(errors) >= 3
+    assert any("cached_reused_count" in e for e in errors)
+    assert any("acl_deny_cases_count" in e for e in errors)
+    assert any("git_commit" in e for e in errors)
+    # DS-03: missing live_executed_count/questions and clean-corpus flags must also be rejected
+    assert any("live_executed_count" in e or "questions" in e for e in errors)
+    assert any("corpus_clean_verified" in e for e in errors)
 
     good_manifest = {
         "cached_reused_count": 0,
+        "live_executed_count": 10,
+        "questions": 10,
+        "measurement_mode": "LIVE",
+        "corpus_clean_verified": True,
+        "corpus_gold_leakage_hits": 0,
+        "post_hoc_harness_filtering_applied": False,
         "acl_deny_cases_count": 6,
         "git_commit": "2e4bc3c65971847085c12ff6212040a47b513c11",
         "quality_latency": {
             "latency": {"first_pass": {"invariant_violations": []}},
             "acl_security_evaluation": {
-                "cases": [{"actual_decision": "DENY", "decision_correct": True} for _ in range(6)],
+                "cases": [
+                    {
+                        "actual_decision": "DENY",
+                        "decision_correct": True,
+                        "positive_control_verified": True,
+                        "boundaries": {
+                            "B1_pre_ann_candidate_exposure": False,
+                            "B2_retrieved_evidence_leak": False,
+                            "B3_prompt_context_exposure": False,
+                            "B4_answer_prose_disclosure": False,
+                            "B5_citation_disclosure": False,
+                        },
+                    }
+                    for _ in range(6)
+                ],
             },
         },
     }
     assert validate_live_benchmark_manifest(good_manifest) == []
     cases = good_manifest["quality_latency"]["acl_security_evaluation"]["cases"]
-    cases[0] = {"actual_decision": "DENY", "decision_correct": True, "positive_control_verified": False}
-    assert "positive control" in validate_live_benchmark_manifest(good_manifest)[0]
+    cases[0] = {**cases[0], "positive_control_verified": False}
+    assert any("positive control" in e for e in validate_live_benchmark_manifest(good_manifest))
+    cases[0] = {**cases[0], "positive_control_verified": None}
+    assert any("positive control" in e for e in validate_live_benchmark_manifest(good_manifest))
+    cases[0] = {**cases[0], "positive_control_verified": True, "boundaries": {}}
+    assert any("B1..B5" in e for e in validate_live_benchmark_manifest(good_manifest))
     cases[0] = {"actual_decision": "NOT_EVALUATED", "decision_correct": False}
-    assert "unmeasured" in validate_live_benchmark_manifest(good_manifest)[0]
+    assert any("ACL cases contain" in e for e in validate_live_benchmark_manifest(good_manifest))
     cases.pop()
-    assert "missing" in validate_live_benchmark_manifest(good_manifest)[0]
+    assert any("missing" in e for e in validate_live_benchmark_manifest(good_manifest))
+    # DS-03: require_cost_known=True rejects missing token_usage/cost_known
+    assert any("cost_known" in e for e in validate_live_benchmark_manifest(good_manifest, require_cost_known=True))
 
 
 def test_seven_projects_pre_retrieve_disables_cache_replay_by_default() -> None:
@@ -371,6 +403,35 @@ def test_verify_zero_corpus_gold_leakage_detects_contamination(tmp_path: Path) -
     res_dirty = verify_zero_corpus_gold_leakage([dirty_doc], cases)
     assert res_dirty["corpus_clean_verified"] is False
     assert res_dirty["corpus_gold_leakage_hits"] >= 2
+
+    # DS-02: scanning 0 files MUST fail closed (corpus_clean_verified=False)
+    res_empty = verify_zero_corpus_gold_leakage([], cases)
+    assert res_empty["files_scanned"] == 0
+    assert res_empty["corpus_clean_verified"] is False
+
+
+def test_ds01_ds02_portable_wrapper_and_no_hardcoded_corpus_clean_true() -> None:
+    import subprocess
+
+    wrapper = DATASET_ROOT / "run_wave35_regression_validation.py"
+    wrapper_src = wrapper.read_text(encoding="utf-8")
+    assert "F:\\LEARN" not in wrapper_src and "F:/LEARN" not in wrapper_src
+    help_proc = subprocess.run([sys.executable, str(wrapper), "--help"], capture_output=True, text=True, check=False)
+    assert help_proc.returncode == 0, help_proc.stderr
+    assert "--workspace-root" in help_proc.stdout
+    assert "--expected-harness-sha256" in help_proc.stdout
+
+    # DS-02: no active benchmark runner may hardcode corpus_clean_verified = True
+    for rel in (
+        "run_all_datasets_sag.py",
+        "run_seven_projects_full_pre_retrieve.py",
+        "VN_MTEB_RAG_Bench_2026/scripts/run_vn_mteb_sag.py",
+        "RetrievalCI_Bench_v0_2026/scripts/run_bench_v0_sag.py",
+    ):
+        src = (DATASET_ROOT / rel).read_text(encoding="utf-8")
+        assert "corpus_clean_verified'] = True" not in src, f"Hardcoded corpus_clean_verified in {rel}"
+        assert 'corpus_clean_verified"] = True' not in src, f"Hardcoded corpus_clean_verified in {rel}"
+        assert "verify_zero_corpus_gold_leakage(" in src, f"Missing live scanner call in {rel}"
 
 
 def test_sag_runtime_retries_and_acl_probe_authorization_and_boundaries() -> None:

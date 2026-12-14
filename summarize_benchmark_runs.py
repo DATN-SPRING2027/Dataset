@@ -13,7 +13,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SAG = ROOT.parent / 'sag-laya-integration/SAG'
+_DEFAULT_SAG = ROOT.parent / 'sag-laya-integration/SAG'
+_WORKTREE_SAG = (
+    ROOT.parents[2] / 'sag-laya-integration/SAG'
+    if len(ROOT.parents) >= 3
+    else _DEFAULT_SAG
+)
+SAG = Path(os.environ['SAG_ROOT']).resolve() if os.environ.get('SAG_ROOT') else (
+    _DEFAULT_SAG if _DEFAULT_SAG.is_dir() else _WORKTREE_SAG
+)
 os.chdir(SAG)
 sys.path[:0] = [str(SAG / 'apps/api'), str(ROOT)]
 
