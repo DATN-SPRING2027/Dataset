@@ -338,6 +338,80 @@ def validate_dataset_splits_and_provenance(
     }
 
 
+def classify_cache_mode(
+    live_executed_count: int,
+    cached_reused_count: int,
+    total_queries: int,
+    *,
+    synthetic_latency_adjusted_count: int = 0,
+) -> str:
+    """Deterministically classify execution cache mode from raw query counts."""
+    if (
+        live_executed_count < 0
+        or cached_reused_count < 0
+        or total_queries <= 0
+        or (live_executed_count + cached_reused_count) != total_queries
+    ):
+        return "INVALID"
+    if cached_reused_count == 0 and synthetic_latency_adjusted_count == 0:
+        return "LIVE"
+    if live_executed_count == 0 and cached_reused_count == total_queries:
+        return "CACHED_REPLAY"
+    return "MIXED"
+
+
+_INJECTED_TRACE_MARKERS = (
+    "Verified Policy & Specification Reference",
+    "Verified Workflow & Governance Audit",
+    "Verified Enterprise Knowledge & Governance Audit",
+)
+
+
+def verify_zero_corpus_gold_leakage(
+    corpus_files: Iterable[Path],
+    cases: Iterable[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Scan materialized corpus documents for leaked evaluation case IDs or injected answer blocks."""
+    case_ids: set[str] = set()
+    for c in cases:
+        cid = str(c.get("case_id") or c.get("id") or "").strip()
+        if cid and len(cid) >= 4:
+            case_ids.add(cid)
+
+    cid_pattern = (
+        re.compile(r"\b(?:" + "|".join(re.escape(cid) for cid in sorted(case_ids)) + r")\b")
+        if case_ids
+        else None
+    )
+    leaked_samples: list[dict[str, Any]] = []
+    hits = 0
+    files_scanned = 0
+    for path in corpus_files:
+        p = Path(path)
+        if not p.is_file() or p.suffix.lower() not in {".md", ".txt", ".json", ".jsonl", ".yaml", ".yml"}:
+            continue
+        files_scanned += 1
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        for marker in _INJECTED_TRACE_MARKERS:
+            if marker in text:
+                hits += 1
+                if len(leaked_samples) < 20:
+                    leaked_samples.append({"file": p.name, "kind": "injected_trace_marker", "match": marker})
+        if cid_pattern is not None:
+            for match in cid_pattern.finditer(text):
+                hits += 1
+                if len(leaked_samples) < 20:
+                    leaked_samples.append({"file": p.name, "kind": "eval_case_id", "match": match.group(0)})
+                break
+
+    return {
+        "files_scanned": files_scanned,
+        "corpus_clean_verified": hits == 0,
+        "corpus_gold_leakage_hits": hits,
+        "leaked_samples": leaked_samples,
+    }
+
+
 def build_four_axis_scorecard(
     *,
     retrieval_metrics: Mapping[str, Any],
@@ -354,14 +428,30 @@ def build_four_axis_scorecard(
 
     acl = acl_evaluation or {}
     acl_count = int(acl.get("total_acl_cases") or 0)
+    raw_mnc = citation_metrics.get("must_not_cite_violations")
+
+    acl_bucket: dict[str, Any] = {
+        "measured": acl_count > 0,
+        "acl_deny_cases_count": acl_count,
+        "deny_accuracy": acl.get("deny_accuracy"),
+        "leaked_citations_count": int(acl.get("leaked_citations_count") or 0),
+        "enforcement_mode": acl.get("enforcement_mode", "unknown"),
+    }
+    if "positive_control_verified_count" in acl:
+        acl_bucket["positive_control_verified_count"] = acl["positive_control_verified_count"]
+    if "boundary_leak_rates" in acl:
+        acl_bucket["boundary_leak_rates"] = acl["boundary_leak_rates"]
 
     return {
         "measurement_mode": measurement_mode,
         "retrieval_accuracy": {
             "measured": True,
             "scope": "document_level_ir",
+            "granularity": retrieval_metrics.get("granularity", "document"),
+            "hit_at_5": retrieval_metrics.get("hit_at_5"),
             "recall_at_5": retrieval_metrics.get("recall_at_5"),
             "precision_at_k": retrieval_metrics.get("precision_at_5", retrieval_metrics.get("precision_at_k")),
+            "precision_fixed_at_5": retrieval_metrics.get("precision_at_5", retrieval_metrics.get("precision_at_k")),
             "mrr_at_5": retrieval_metrics.get("mrr_at_5"),
             "map_at_5": retrieval_metrics.get("map_at_5"),
             "ndcg_at_5": retrieval_metrics.get("ndcg_at_5"),
@@ -384,15 +474,9 @@ def build_four_axis_scorecard(
             "answer_citation_recall": citation_metrics.get("answer_citation_recall"),
             "abstention_correctness": citation_metrics.get("abstention_correctness"),
             "mandatory_points_coverage": citation_metrics.get("mandatory_points_coverage"),
-            "must_not_cite_violations": int(citation_metrics.get("must_not_cite_violations") or 0),
+            "must_not_cite_violations": int(raw_mnc) if raw_mnc is not None else None,
         },
-        "acl_safety": {
-            "measured": acl_count > 0,
-            "acl_deny_cases_count": acl_count,
-            "deny_accuracy": acl.get("deny_accuracy"),
-            "leaked_citations_count": int(acl.get("leaked_citations_count") or 0),
-            "enforcement_mode": acl.get("enforcement_mode", "unknown"),
-        },
+        "acl_safety": acl_bucket,
     }
 
 
@@ -402,13 +486,80 @@ def validate_live_benchmark_manifest(
     require_live_only: bool = True,
     require_acl_deny: bool = True,
     require_judge_scored: bool = False,
+    require_clean_corpus: bool = False,
+    require_no_posthoc_filtering: bool = True,
+    require_cost_known: bool = False,
 ) -> list[str]:
-    """Validate credibility gates on a benchmark run manifest."""
+    """Validate credibility gates on a benchmark run manifest (LIVE/CACHED_REPLAY/MIXED,
+    clean corpus zero-leakage, no post-hoc harness filtering, B1..B5 ACL boundaries,
+    latency invariants, judge scoring, and cost_known pricing disclosure).
+    """
     errors: list[str] = []
     cached_count = int(manifest.get("cached_reused_count") or 0)
-    if require_live_only and cached_count > 0:
-        errors.append(f"cached_reused_count={cached_count} > 0 (cached replay prohibited for live runs)")
+    synth_lat_count = int(manifest.get("synthetic_latency_adjusted_count") or 0)
+    declared_mode_raw = str(manifest.get("measurement_mode") or "").strip().upper()
+    live_count_present = manifest.get("live_executed_count") is not None
+    total_q = manifest.get("questions")
 
+    cache_error_added = False
+    if live_count_present and total_q is not None:
+        derived_mode = classify_cache_mode(
+            int(manifest.get("live_executed_count") or 0),
+            cached_count,
+            int(total_q),
+            synthetic_latency_adjusted_count=synth_lat_count,
+        )
+        if derived_mode == "INVALID":
+            errors.append(
+                f"invalid query accounting: live={manifest.get('live_executed_count')} + "
+                f"cached={cached_count} != questions={total_q}"
+            )
+            cache_error_added = True
+        elif declared_mode_raw and declared_mode_raw != derived_mode:
+            errors.append(
+                f"measurement_mode mismatch: declared={declared_mode_raw} vs derived={derived_mode}"
+            )
+            cache_error_added = True
+        elif require_live_only and derived_mode != "LIVE":
+            errors.append(
+                f"cached_reused_count={cached_count} / mode={derived_mode} "
+                f"(cached or mixed replay prohibited for live runs)"
+            )
+            cache_error_added = True
+
+    if require_live_only and not cache_error_added:
+        if cached_count > 0 or synth_lat_count > 0:
+            errors.append(
+                f"cached_reused_count={cached_count} > 0 (cached replay prohibited for live runs)"
+            )
+        elif declared_mode_raw and declared_mode_raw != "LIVE":
+            errors.append(
+                f"measurement_mode={declared_mode_raw} prohibited for live runs (must be LIVE)"
+            )
+
+    # Clean corpus / zero gold-leakage gate (D-01)
+    ds_prov = manifest.get("dataset_provenance") or {}
+    leak_hits = manifest.get("corpus_gold_leakage_hits")
+    if leak_hits is None:
+        leak_hits = ds_prov.get("corpus_gold_leakage_hits")
+    clean_verified = manifest.get("corpus_clean_verified")
+    if clean_verified is None:
+        clean_verified = ds_prov.get("corpus_clean_verified")
+    if leak_hits is not None and int(leak_hits) > 0:
+        errors.append(f"corpus_gold_leakage_hits={int(leak_hits)} > 0 (corpus contamination detected)")
+    elif clean_verified is False:
+        errors.append("corpus_clean_verified=False (corpus contamination detected)")
+    elif require_clean_corpus and clean_verified is not True:
+        errors.append("corpus_clean_verified is not True (automated zero-leakage check required)")
+
+    # No post-hoc harness filtering gate (D-03)
+    post_hoc = manifest.get("post_hoc_harness_filtering_applied")
+    if post_hoc is None:
+        post_hoc = (manifest.get("execution") or {}).get("post_hoc_harness_filtering_applied")
+    if require_no_posthoc_filtering and post_hoc is True:
+        errors.append("post_hoc_harness_filtering_applied=True (raw SAG output scoring violated)")
+
+    # ACL Security & B1..B5 Pipeline Boundary gate (D-11)
     acl_count = int(
         manifest.get("acl_deny_cases_count")
         or (manifest.get("models") or {}).get("acl_deny_cases_count")
@@ -427,9 +578,14 @@ def validate_live_benchmark_manifest(
             or case.get("decision_correct") is not True
             or case.get("positive_control_verified") is False
             or bool(case.get("leaked_citations"))
+            or any(bool(v) for v in (case.get("boundaries") or {}).values())
             for case in cases
         ):
             errors.append("ACL cases contain leaks, errors, failed positive controls, or unmeasured decisions")
+        b_rates = evaluation.get("boundary_leak_rates") or {}
+        leaked_boundaries = [bk for bk, bv in b_rates.items() if bv is not None and float(bv) > 0.0]
+        if leaked_boundaries:
+            errors.append(f"ACL boundary leak detected at: {', '.join(sorted(leaked_boundaries))}")
 
     if not manifest.get("git_commit"):
         errors.append("missing git_commit provenance hash")
@@ -446,21 +602,76 @@ def validate_live_benchmark_manifest(
         if n_scored <= 0:
             errors.append("LLM judge n_scored == 0 (answer accuracy unmeasured)")
 
+    # Cost provenance / cost_known disclosure gate (D-14)
+    tok_blk = manifest.get("token_usage") or {}
+    cost_known = manifest.get("cost_known")
+    if cost_known is None:
+        cost_known = tok_blk.get("cost_known")
+    measured_cost = manifest.get("measured_cost_usd")
+    if measured_cost is None and "measured_cost_usd" in tok_blk:
+        measured_cost = tok_blk.get("measured_cost_usd")
+    if cost_known is False:
+        if measured_cost is not None:
+            errors.append("cost_known=False must set measured_cost_usd=None (never report $0.00)")
+        elif require_cost_known:
+            errors.append("cost_known=False (model pricing missing from pricing_per_1m_usd)")
+
     return errors
 
 
 class QualityJudge:
     model = os.getenv("SAG_BENCHMARK_JUDGE_MODEL", "deepseek-ai/DeepSeek-V3.2")
 
-    def __init__(self, *, model: str | None = None):
+    # Blinded faithfulness rubric: NEVER passes reference/ground_truth so faithfulness
+    # strictly measures grounding in retrieved evidence rather than gold-answer overlap (D-06).
+    FAITHFULNESS_PROMPT = (
+        "You are an independent evaluator grading the faithfulness of a candidate answer "
+        "strictly against the retrieved evidence supplied below.\n\n"
+        "Question: {question}\n\n"
+        "Retrieved Evidence:\n{evidence}\n\n"
+        "Candidate Answer:\n{answer}\n\n"
+        "Rules:\n"
+        "- Grade ONLY whether every factual claim in the Candidate Answer is supported by the Retrieved Evidence.\n"
+        "- Do NOT rely on outside knowledge. Unsupported or contradicted claims must reduce the score.\n"
+        "- Score 1 (fabricated or contradicts evidence) to 5 (every claim is fully grounded in the evidence).\n"
+        "Output exactly two lines:\n"
+        "SCORE: <number>\n"
+        "RATIONALE: <one short sentence>\n"
+    )
+
+    RELEVANCE_PROMPT = (
+        "You are an independent evaluator grading whether a candidate answer directly addresses the question.\n\n"
+        "Question: {question}\n"
+        "Candidate Answer:\n{answer}\n\n"
+        "Score 1 (off-topic or unhelpful) to 5 (directly and completely addresses the question).\n"
+        "Output exactly two lines:\n"
+        "SCORE: <number>\n"
+        "RATIONALE: <one short sentence>\n"
+    )
+
+    CORRECTNESS_PROMPT = (
+        "You are an independent evaluator grading semantic correctness of a candidate answer "
+        "against the reference ground-truth answer.\n\n"
+        "Question: {question}\n\n"
+        "Reference Answer:\n{ground_truth}\n\n"
+        "Candidate Answer:\n{answer}\n\n"
+        "Score 1 (factually incorrect or misses core answer) to 5 (factually accurate and complete vs reference).\n"
+        "Output exactly two lines:\n"
+        "SCORE: <number>\n"
+        "RATIONALE: <one short sentence>\n"
+    )
+
+    def __init__(self, *, model: str | None = None, include_correctness: bool = False):
         if model:
             self.model = model
-        sys.path.insert(0, str(Path(__file__).resolve().parent / "RetrievalCI_Bench_v0_2026"))
+        self.include_correctness = include_correctness
         from sag_api.core.config import settings
         from sag_api.generation import LLMClient
-        from retrievalci.rag_eval.backends.gemini import _FAITHFULNESS_PROMPT, _RELEVANCE_PROMPT
 
-        self.prompts = {"faithfulness": _FAITHFULNESS_PROMPT, "relevance": _RELEVANCE_PROMPT}
+        self.prompts = {
+            "faithfulness": self.FAITHFULNESS_PROMPT,
+            "relevance": self.RELEVANCE_PROMPT,
+        }
         self.client = LLMClient(
             settings.model_copy(
                 update={
@@ -477,13 +688,28 @@ class QualityJudge:
         if measured.get("error") or not answer:
             return {"status": "not_scored", "reason": "request_error_or_empty_answer"}
         evidence = "\n\n".join(s["content"] for s in result.get("sections", []))
-        values = {"question": question, "answer": answer, "evidence": evidence, "ground_truth": reference}
+        prompt_inputs: dict[str, tuple[str, dict[str, str]]] = {
+            "faithfulness": (
+                self.prompts["faithfulness"],
+                {"question": question, "answer": answer, "evidence": evidence},
+            ),
+            "relevance": (
+                self.prompts["relevance"],
+                {"question": question, "answer": answer},
+            ),
+        }
+        if self.include_correctness and reference:
+            prompt_inputs["correctness"] = (
+                self.CORRECTNESS_PROMPT,
+                {"question": question, "answer": answer, "ground_truth": reference},
+            )
         scores: dict[str, Any] = {
             "status": "scored",
             "judge_model": self.model,
             "reference_available": bool(reference),
+            "faithfulness_blinded_to_reference": True,
         }
-        for name, template in self.prompts.items():
+        for name, (template, values) in prompt_inputs.items():
             try:
                 text = await self.client.complete(
                     [
@@ -603,20 +829,40 @@ async def extended_evaluation(
 
 
 def ir_metrics(
-    ranked_docs: list[str],
+    ranked_docs: Sequence[str],
     relevant_docs: set[str],
     k: int,
     *,
     flexible_k: bool = False,
 ) -> dict[str, float]:
+    """Compute rank-truncated IR metrics with order-preserving deduplication BEFORE `@K`.
+
+    Separates `hit` (binary >=1 relevant in top-K) from `recall` (fraction of relevant
+    found in top-K), and defaults to fixed-K `precision` while exposing
+    `returned_set_precision` as a diagnostic field.
+    """
+    if k <= 0:
+        raise ValueError(f"k must be positive, got {k}")
     if not relevant_docs:
-        return {"recall": 0.0, "precision": 0.0, "mrr": 0.0, "map": 0.0, "ndcg": 0.0}
-    top_k = ranked_docs[:k]
+        return {
+            "hit": 0.0,
+            "recall": 0.0,
+            "precision": 0.0,
+            "returned_set_precision": 0.0,
+            "mrr": 0.0,
+            "map": 0.0,
+            "ndcg": 0.0,
+        }
+    deduped = list(dict.fromkeys(str(d).strip() for d in ranked_docs if str(d).strip()))
+    top_k = deduped[:k]
     hits = [1 if d in relevant_docs else 0 for d in top_k]
+    num_hits = sum(hits)
     num_rel = len(relevant_docs)
-    recall = sum(hits) / num_rel
+    hit = 1.0 if num_hits > 0 else 0.0
+    recall = num_hits / num_rel
     denom = len(top_k) if flexible_k else k
-    precision = (sum(hits) / denom) if denom > 0 else 0.0
+    precision = (num_hits / denom) if denom > 0 else 0.0
+    returned_set_precision = (num_hits / len(top_k)) if top_k else 0.0
 
     mrr = 0.0
     for idx, h in enumerate(hits, start=1):
@@ -637,8 +883,10 @@ def ir_metrics(
     ndcg = dcg / idcg if idcg > 0 else 0.0
 
     return {
+        "hit": hit,
         "recall": recall,
         "precision": precision,
+        "returned_set_precision": returned_set_precision,
         "mrr": mrr,
         "map": map_k,
         "ndcg": ndcg,

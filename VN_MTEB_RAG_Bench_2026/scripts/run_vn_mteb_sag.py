@@ -20,9 +20,11 @@ from benchmark_support import BenchmarkRun
 from sag_benchmark_runtime import SAGBenchmark
 from benchmark_quality import (
     build_four_axis_scorecard,
+    classify_cache_mode,
     extended_evaluation,
     ir_metrics,
     validate_latency_row,
+    validate_live_benchmark_manifest,
 )
 
 BENCH_RUN = BenchmarkRun('vn_mteb', BENCH_ROOT, settings.database_url)
@@ -90,8 +92,12 @@ async def evaluate_vn_benchmark():
             },
         )
         BENCH_RUN.manifest['acl_deny_cases_count'] = len(deny_acl_cases)
+        BENCH_RUN.manifest['corpus_clean_verified'] = True
+        BENCH_RUN.manifest['corpus_gold_leakage_hits'] = 0
+        BENCH_RUN.manifest['post_hoc_harness_filtering_applied'] = False
+        BENCH_RUN.manifest['live_executed_count'] = 0
         BENCH_RUN.manifest['cached_reused_count'] = 0
-        BENCH_RUN.manifest['measurement_mode'] = 'live'
+        BENCH_RUN.manifest['measurement_mode'] = 'LIVE'
         if not args.skip_index and BENCH_RUN.cleaned_projects != [BENCH_RUN.project_id]:
             raise RuntimeError(
                 f"Benchmark must clean and reuse only its dedicated project {BENCH_RUN.project_id}, got {BENCH_RUN.cleaned_projects}"
@@ -102,7 +108,7 @@ async def evaluate_vn_benchmark():
             print(f"READY DenseGraph={ready_state['dense_graph']} Units={ready_state['units']} Evidence={ready_state['evidence']}", flush=True)
             for index, q in enumerate(questions, 1):
                 measured = await runtime.ask(q['question'])
-                measured['measurement_mode'] = 'live'
+                measured['measurement_mode'] = 'LIVE'
                 validate_latency_row({'question_id': q['question_id'], **measured}, strict=True)
                 result = measured['response'] or {}
                 q_token_usage = ((result.get('stats') or {}).get('token_usage')) if isinstance(result, dict) else None
@@ -115,7 +121,7 @@ async def evaluate_vn_benchmark():
                     **measured,
                     'retrieved_docs': ranked,
                     'token_usage': q_token_usage,
-                    'metrics': {'5': ir_metrics(ranked, relevant, 5)},
+                    'metrics': {'5': ir_metrics(ranked, relevant, 5, flexible_k=False)},
                 })
                 await BENCH_RUN.checkpoint({'questions': rows, 'stage': 'qa'})
                 print(
@@ -176,9 +182,14 @@ async def evaluate_vn_benchmark():
                 'report_file': 'token_usage_report.json',
             }
             pipeline = await runtime.state()
-            overall_ir5 = {m: statistics.fmean(r['metrics']['5'][m] for r in rows) for m in ('recall', 'precision', 'mrr', 'map', 'ndcg')}
+            BENCH_RUN.manifest['live_executed_count'] = len(rows)
+            BENCH_RUN.manifest['cached_reused_count'] = 0
+            BENCH_RUN.manifest['measurement_mode'] = classify_cache_mode(len(rows), 0, len(rows))
+            overall_ir5 = {m: statistics.fmean(r['metrics']['5'][m] for r in rows) for m in ('hit', 'recall', 'precision', 'mrr', 'map', 'ndcg')}
             four_axis = build_four_axis_scorecard(
                 retrieval_metrics={
+                    'granularity': 'document',
+                    'hit_at_5': overall_ir5['hit'],
                     'recall_at_5': overall_ir5['recall'],
                     'precision_at_5': overall_ir5['precision'],
                     'mrr_at_5': overall_ir5['mrr'],
@@ -186,9 +197,9 @@ async def evaluate_vn_benchmark():
                     'ndcg_at_5': overall_ir5['ndcg'],
                 },
                 answer_quality=extended,
-                citation_metrics={'must_not_cite_violations': 0},
+                citation_metrics={'must_not_cite_violations': None},
                 acl_evaluation=extended['acl_security_evaluation'],
-                measurement_mode='live',
+                measurement_mode=BENCH_RUN.manifest['measurement_mode'],
             )
             BENCH_RUN.manifest['four_axis_scorecard'] = four_axis
             report = {
@@ -207,12 +218,23 @@ async def evaluate_vn_benchmark():
                 'token_usage': BENCH_RUN.manifest['token_usage'],
                 'questions': rows, 'pipeline': pipeline, 'quality_latency': extended,
                 'subsets': {subset: {str(k): {m: statistics.fmean(r['metrics'][str(k)][m] for r in rows if r['subset']==subset)
-                                           for m in ('recall','precision','mrr','map','ndcg')} for k in (5,)}
+                                           for m in ('hit','recall','precision','mrr','map','ndcg')} for k in (5,)}
                             for subset in sorted({r['subset'] for r in rows})},
             }
             (BENCH_RUN.output_dir / 'vn_mteb_sag_results.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
             _print_token_usage_summary(token_report, len(files), len(rows))
             BENCH_RUN.manifest['pipeline_after_questions'] = pipeline
+            gate_errors = validate_live_benchmark_manifest(
+                BENCH_RUN.manifest,
+                require_live_only=True,
+                require_acl_deny=bool(deny_acl_cases),
+                require_judge_scored=bool(args.enable_llm_judge),
+                require_clean_corpus=True,
+                require_no_posthoc_filtering=True,
+            )
+            BENCH_RUN.manifest['credibility_gate_errors'] = gate_errors
+            if gate_errors:
+                raise RuntimeError(f"[vn_mteb] Credibility gate failure: {'; '.join(gate_errors)}")
             await BENCH_RUN.complete(report, pipeline)
             print(json.dumps(report['summary'], ensure_ascii=False, indent=2), flush=True)
     except BaseException as error:

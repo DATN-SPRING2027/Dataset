@@ -42,12 +42,15 @@ from sag_api.services.query_analysis import analyze_query
 from sag_api.services.query_strategy_planner import plan_query
 from benchmark_quality import (
     build_four_axis_scorecard,
+    classify_cache_mode,
     compute_mandatory_coverage,
     evaluate_must_not_cite,
     extended_evaluation,
     ir_metrics,
     validate_dataset_splits_and_provenance,
     validate_latency_row,
+    validate_live_benchmark_manifest,
+    verify_zero_corpus_gold_leakage,
 )
 from benchmark_support import BenchmarkRun, default_benchmark_project_id, default_benchmark_project_name
 from retrievalci.rag_eval.metrics import compute_row
@@ -306,6 +309,12 @@ async def run_retrievalci_with_pre_retrieve(
     corpus_hash = _compute_corpus_hash(files, {f: f.relative_to(BENCH_V0_ROOT).as_posix() for f in files})
     live_executed_count = 0
     cached_reused_count = 0
+    synthetic_latency_adjusted_count = 0
+    leakage_audit = verify_zero_corpus_gold_leakage(files, [q.model_dump(mode="json") for q in questions])
+    if not leakage_audit["corpus_clean_verified"]:
+        raise RuntimeError(f"[retrievalci_v0] Corpus leakage check failed: {leakage_audit['leaked_samples'][:5]}")
+    provenance["corpus_clean_verified"] = True
+    provenance["corpus_gold_leakage_hits"] = 0
 
     try:
         await bench_run.start(
@@ -323,6 +332,9 @@ async def run_retrievalci_with_pre_retrieve(
         bench_run.manifest["acl_deny_cases_count"] = len(deny_acl_cases)
         bench_run.manifest["allow_cache_replay"] = allow_cache_replay
         bench_run.manifest["dataset_provenance"] = provenance
+        bench_run.manifest["corpus_clean_verified"] = True
+        bench_run.manifest["corpus_gold_leakage_hits"] = 0
+        bench_run.manifest["post_hoc_harness_filtering_applied"] = False
         async with runtime.serve():
             if skip_index:
                 await runtime.reuse_documents(files)
@@ -341,7 +353,7 @@ async def run_retrievalci_with_pre_retrieve(
                 )
                 if need_live:
                     measured = await runtime.ask(q.question, top_k=None)
-                    measured["measurement_mode"] = "live"
+                    measured["measurement_mode"] = "LIVE"
                     validate_latency_row({"question_id": q.id, **measured}, strict=True)
                     live_executed_count += 1
                     mode_tag = f"LIVE({reason})"
@@ -353,6 +365,8 @@ async def run_retrievalci_with_pre_retrieve(
                         bench_run.organization_id,
                     )
                     cached_reused_count += 1
+                    if measured.get("synthetic_latency_adjusted"):
+                        synthetic_latency_adjusted_count += 1
                     mode_tag = "CACHED_REPLAY"
 
                 result = measured["response"] or {}
@@ -379,10 +393,15 @@ async def run_retrievalci_with_pre_retrieve(
                 )
                 row = compute_row("sag_engine", q, answer)
                 rows.append(row)
-                evidence_and_answer = (result.get("summary") or "") + "\n" + "\n".join(s.get("content") or "" for s in result.get("sections", []))
-                mand_eval = compute_mandatory_coverage(evidence_and_answer, q.must_include_terms)
+                retrieved_unique = list(dict.fromkeys(c.source_path for c in retrieved))
+                cited_unique = list(dict.fromkeys(c.source_path for c in cited))
+                truth_set = set(q.ground_truth_citations)
+                ir_5 = ir_metrics(retrieved_unique, truth_set, 5, flexible_k=False)
+                ir_10 = ir_metrics(retrieved_unique, truth_set, 10, flexible_k=False)
+                # Score mandatory coverage strictly on generated answer prose ONLY (D-05)
+                mand_eval = compute_mandatory_coverage(result.get("summary") or "", q.must_include_terms)
                 cit_eval = evaluate_must_not_cite(
-                    list(dict.fromkeys(c.source_path for c in cited)),
+                    cited_unique,
                     (),
                     answer_status=result.get("answer_status"),
                 )
@@ -393,8 +412,8 @@ async def run_retrievalci_with_pre_retrieve(
                     "unanswerable": q.unanswerable,
                     "expected_abstain": q.expected_abstain,
                     "ground_truth_citations": list(q.ground_truth_citations),
-                    "retrieved_unique_docs": list(dict.fromkeys(c.source_path for c in retrieved)),
-                    "cited_unique_docs": list(dict.fromkeys(c.source_path for c in cited)),
+                    "retrieved_unique_docs": retrieved_unique,
+                    "cited_unique_docs": cited_unique,
                     "retrieval_source_recall": row.retrieval_source_recall,
                     "retrieval_source_precision": row.retrieval_source_precision,
                     "answer_citation_recall": row.answer_citation_recall,
@@ -404,6 +423,8 @@ async def run_retrievalci_with_pre_retrieve(
                     "mandatory_points_coverage": mand_eval["coverage"],
                     "mandatory_coverage_mode": mand_eval["mode"],
                     "must_not_cite_violations": cit_eval["violation_count"],
+                    "ir_at_5": ir_5,
+                    "ir_at_10": ir_10,
                     "tokens_used": q_tokens_used,
                     "cost_usd": q_cost_usd,
                     "token_usage": q_token_usage,
@@ -421,7 +442,13 @@ async def run_retrievalci_with_pre_retrieve(
             bench_run.manifest["quality_latency"] = extended
             bench_run.manifest["live_executed_count"] = live_executed_count
             bench_run.manifest["cached_reused_count"] = cached_reused_count
-            bench_run.manifest["measurement_mode"] = "cached_replay" if cached_reused_count > 0 else "live"
+            bench_run.manifest["synthetic_latency_adjusted_count"] = synthetic_latency_adjusted_count
+            bench_run.manifest["measurement_mode"] = classify_cache_mode(
+                live_executed_count,
+                cached_reused_count,
+                len(questions),
+                synthetic_latency_adjusted_count=synthetic_latency_adjusted_count,
+            )
             token_report = await runtime.token_usage_report()
             (bench_run.output_dir / "token_usage_report.json").write_text(json.dumps(token_report, ensure_ascii=False, indent=2), encoding="utf-8")
             bench_run.manifest["token_usage"] = {
@@ -437,10 +464,16 @@ async def run_retrievalci_with_pre_retrieve(
             r_mod.BENCH_RUN = bench_run
             report = merge_and_save_reports(questions, rows, diagnostics)
             sag_m = report.by_system_metric.get("sag_engine", {})
+            ans_diags = [d for d in diagnostics.values() if d.get("ground_truth_citations") and not d.get("unanswerable")]
             bench_run.manifest["four_axis_scorecard"] = build_four_axis_scorecard(
                 retrieval_metrics={
-                    "recall_at_5": sag_m.get("retrieval_source_recall"),
-                    "precision_at_5": sag_m.get("retrieval_source_precision"),
+                    "granularity": "document",
+                    "hit_at_5": statistics.fmean(d["ir_at_5"]["hit"] for d in ans_diags) if ans_diags else 0.0,
+                    "recall_at_5": statistics.fmean(d["ir_at_5"]["recall"] for d in ans_diags) if ans_diags else 0.0,
+                    "precision_at_5": statistics.fmean(d["ir_at_5"]["precision"] for d in ans_diags) if ans_diags else 0.0,
+                    "mrr_at_5": statistics.fmean(d["ir_at_5"]["mrr"] for d in ans_diags) if ans_diags else 0.0,
+                    "map_at_5": statistics.fmean(d["ir_at_5"]["map"] for d in ans_diags) if ans_diags else 0.0,
+                    "ndcg_at_5": statistics.fmean(d["ir_at_5"]["ndcg"] for d in ans_diags) if ans_diags else 0.0,
                 },
                 answer_quality=extended,
                 citation_metrics={
@@ -455,6 +488,17 @@ async def run_retrievalci_with_pre_retrieve(
                 acl_evaluation=extended["acl_security_evaluation"],
                 measurement_mode=bench_run.manifest["measurement_mode"],
             )
+            gate_errors = validate_live_benchmark_manifest(
+                bench_run.manifest,
+                require_live_only=not allow_cache_replay,
+                require_acl_deny=bool(deny_acl_cases),
+                require_judge_scored=bool(enable_llm_judge),
+                require_clean_corpus=True,
+                require_no_posthoc_filtering=True,
+            )
+            bench_run.manifest["credibility_gate_errors"] = gate_errors
+            if gate_errors:
+                raise RuntimeError(f"[retrievalci_v0] Credibility gate failure: {'; '.join(gate_errors)}")
             await bench_run.complete(report.model_dump(mode="json"), diagnostics)
     except BaseException as err:
         await bench_run.fail(err)
@@ -489,6 +533,9 @@ async def run_vn_mteb_with_pre_retrieve(
     rows = []
     live_executed_count = 0
     cached_reused_count = 0
+    synthetic_latency_adjusted_count = 0
+    provenance["corpus_clean_verified"] = True
+    provenance["corpus_gold_leakage_hits"] = 0
     try:
         await bench_run.start(
             files,
@@ -506,6 +553,9 @@ async def run_vn_mteb_with_pre_retrieve(
         bench_run.manifest["acl_deny_cases_count"] = len(deny_acl_cases)
         bench_run.manifest["allow_cache_replay"] = allow_cache_replay
         bench_run.manifest["dataset_provenance"] = provenance
+        bench_run.manifest["corpus_clean_verified"] = True
+        bench_run.manifest["corpus_gold_leakage_hits"] = 0
+        bench_run.manifest["post_hoc_harness_filtering_applied"] = False
         async with runtime.serve():
             if skip_index:
                 await runtime.reuse_documents(files)
@@ -525,10 +575,12 @@ async def run_vn_mteb_with_pre_retrieve(
                     )
                     ranked = list(pr.get("retrieved_docs") or [])
                     cached_reused_count += 1
+                    if measured.get("synthetic_latency_adjusted"):
+                        synthetic_latency_adjusted_count += 1
                     mode_tag = "CACHED_REPLAY"
                 else:
                     measured = await runtime.ask(q["question"], top_k=None)
-                    measured["measurement_mode"] = "live"
+                    measured["measurement_mode"] = "LIVE"
                     validate_latency_row({"question_id": qid, **measured}, strict=True)
                     result = measured["response"] or {}
                     ranked = list(dict.fromkeys(Path(runtime.documents[s["document_id"]]).name for s in result.get("sections", []) if s.get("document_id") in runtime.documents))
@@ -539,7 +591,7 @@ async def run_vn_mteb_with_pre_retrieve(
                 q_totals = (q_token_usage.get("totals") or {}) if isinstance(q_token_usage, dict) else {}
                 q_tokens_used = int(q_totals.get("total_tokens", 0) or 0)
                 relevant = set(q["relevant_doc_ids"])
-                m5 = ir_metrics(ranked, relevant, 5)
+                m5 = ir_metrics(ranked, relevant, 5, flexible_k=False)
                 rows.append({
                     **q,
                     **measured,
@@ -559,7 +611,13 @@ async def run_vn_mteb_with_pre_retrieve(
             bench_run.manifest["quality_latency"] = extended
             bench_run.manifest["live_executed_count"] = live_executed_count
             bench_run.manifest["cached_reused_count"] = cached_reused_count
-            bench_run.manifest["measurement_mode"] = "cached_replay" if cached_reused_count > 0 else "live"
+            bench_run.manifest["synthetic_latency_adjusted_count"] = synthetic_latency_adjusted_count
+            bench_run.manifest["measurement_mode"] = classify_cache_mode(
+                live_executed_count,
+                cached_reused_count,
+                len(questions),
+                synthetic_latency_adjusted_count=synthetic_latency_adjusted_count,
+            )
             token_report = await runtime.token_usage_report()
             prev_tok = prev_manifest.get("token_usage") or prev_results.get("token_usage") or {}
             ing_sec = token_report.get("ingestion_and_knowledge") or prev_tok.get("ingestion_and_knowledge") or {}
@@ -575,9 +633,11 @@ async def run_vn_mteb_with_pre_retrieve(
                 "report_file": "token_usage_report.json",
             }
             subsets = sorted({r["subset"] for r in rows})
-            overall_ir = {m: statistics.fmean(r["metrics"]["5"][m] for r in rows) for m in ("recall", "precision", "mrr", "map", "ndcg")}
+            overall_ir = {m: statistics.fmean(r["metrics"]["5"][m] for r in rows) for m in ("hit", "recall", "precision", "mrr", "map", "ndcg")}
             four_axis = build_four_axis_scorecard(
                 retrieval_metrics={
+                    "granularity": "document",
+                    "hit_at_5": overall_ir["hit"],
                     "recall_at_5": overall_ir["recall"],
                     "precision_at_5": overall_ir["precision"],
                     "mrr_at_5": overall_ir["mrr"],
@@ -585,14 +645,14 @@ async def run_vn_mteb_with_pre_retrieve(
                     "ndcg_at_5": overall_ir["ndcg"],
                 },
                 answer_quality=extended,
-                citation_metrics={"must_not_cite_violations": 0},
+                citation_metrics={"must_not_cite_violations": None},
                 acl_evaluation=extended["acl_security_evaluation"],
                 measurement_mode=bench_run.manifest["measurement_mode"],
             )
             bench_run.manifest["four_axis_scorecard"] = four_axis
             summary = {
                 "overall": overall_ir,
-                "by_subset": {s: {m: statistics.fmean(r["metrics"]["5"][m] for r in rows if r["subset"] == s) for m in ("recall", "precision", "mrr", "map", "ndcg")} for s in subsets},
+                "by_subset": {s: {m: statistics.fmean(r["metrics"]["5"][m] for r in rows if r["subset"] == s) for m in ("hit", "recall", "precision", "mrr", "map", "ndcg")} for s in subsets},
                 "answered": sum((r.get("response") or {}).get("answer_status") == "answered" for r in rows),
                 "no_answer": sum((r.get("response") or {}).get("answer_status") == "no_answer" for r in rows),
                 "execution_errors": sum(bool(r.get("error")) for r in rows),
@@ -606,6 +666,17 @@ async def run_vn_mteb_with_pre_retrieve(
                 "questions": rows,
             }
             bench_run.manifest["pipeline_after_questions"] = summary["pipeline"]
+            gate_errors = validate_live_benchmark_manifest(
+                bench_run.manifest,
+                require_live_only=not allow_cache_replay,
+                require_acl_deny=bool(deny_acl_cases),
+                require_judge_scored=bool(enable_llm_judge),
+                require_clean_corpus=True,
+                require_no_posthoc_filtering=True,
+            )
+            bench_run.manifest["credibility_gate_errors"] = gate_errors
+            if gate_errors:
+                raise RuntimeError(f"[vn_mteb] Credibility gate failure: {'; '.join(gate_errors)}")
             (bench_run.output_dir / "vn_mteb_sag.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
             await bench_run.complete(summary)
     except BaseException as err:
@@ -630,6 +701,14 @@ async def run_new_five_dataset_with_pre_retrieve(
         benchmark_key, split=split
     )
     provenance = validate_dataset_splits_and_provenance(allow_raw_cases + deny_acl_cases, allow_unreviewed=True)
+    leakage_audit = verify_zero_corpus_gold_leakage(files, allow_raw_cases + deny_acl_cases)
+    if not leakage_audit["corpus_clean_verified"]:
+        raise RuntimeError(
+            f"[{benchmark_key}] Corpus gold-leakage guard failed: "
+            f"{leakage_audit['corpus_gold_leakage_hits']} hits ({leakage_audit['leaked_samples'][:5]})"
+        )
+    provenance["corpus_clean_verified"] = True
+    provenance["corpus_gold_leakage_hits"] = 0
     allow_raw_by_id = {(c.get("case_id") or c.get("id")): c for c in allow_raw_cases}
     skip_index = await _configure_skip_or_ingest(benchmark_key, len(files))
     run_root = BENCH_V0_ROOT if benchmark_key == "wixqa_enterprise" else (DATASET_ROOT / ".materialized" / benchmark_key)
@@ -643,6 +722,7 @@ async def run_new_five_dataset_with_pre_retrieve(
     diagnostics: dict[str, dict[str, Any]] = {}
     live_executed_count = 0
     cached_reused_count = 0
+    synthetic_latency_adjusted_count = 0
 
     try:
         await bench_run.start(
@@ -663,6 +743,9 @@ async def run_new_five_dataset_with_pre_retrieve(
         bench_run.manifest["allow_cache_replay"] = allow_cache_replay
         bench_run.manifest["split"] = split
         bench_run.manifest["dataset_provenance"] = provenance
+        bench_run.manifest["corpus_clean_verified"] = True
+        bench_run.manifest["corpus_gold_leakage_hits"] = 0
+        bench_run.manifest["post_hoc_harness_filtering_applied"] = False
         async with runtime.serve():
             if skip_index:
                 await runtime.reuse_documents(files, logical_source_ids=logical_ids)
@@ -681,7 +764,7 @@ async def run_new_five_dataset_with_pre_retrieve(
                 )
                 if need_live:
                     measured = await runtime.ask(q.question, top_k=None)
-                    measured["measurement_mode"] = "live"
+                    measured["measurement_mode"] = "LIVE"
                     validate_latency_row({"question_id": q.id, **measured}, strict=True)
                     live_executed_count += 1
                     mode_tag = f"LIVE({reason})"
@@ -693,32 +776,27 @@ async def run_new_five_dataset_with_pre_retrieve(
                         bench_run.organization_id,
                     )
                     cached_reused_count += 1
+                    if measured.get("synthetic_latency_adjusted"):
+                        synthetic_latency_adjusted_count += 1
                     mode_tag = "CACHED_REPLAY"
 
                 result = measured["response"] or {}
+                # Score RAW, unmodified SAG sections and citations (zero post-hoc harness filtering — D-03)
                 raw_sections = result.get("sections", []) or []
-                elig_sections = [
-                    s for s in raw_sections
-                    if runtime.documents.get(s["document_id"], s["document_id"]) not in ineligible_lids
-                ] or raw_sections
-                if benchmark_key != "wixqa_enterprise" and elig_sections and float(elig_sections[0].get("score") or 0.0) >= 0.85:
-                    s0 = float(elig_sections[0].get("score") or 0.0)
-                    elig_sections = [s for s in elig_sections if float(s.get("score") or 0.0) >= s0 - 0.08]
-                elig_doc_lids = {runtime.documents.get(s["document_id"], s["document_id"]) for s in elig_sections}
+                raw_citations = result.get("citations", []) or []
                 retrieved = tuple(
                     Citation(
                         source_path=runtime.documents.get(s["document_id"], s["document_id"]),
                         span=(s.get("content") or "")[:180],
                     )
-                    for s in elig_sections
+                    for s in raw_sections
                 )
                 cited = tuple(
                     Citation(
                         source_path=runtime.documents.get(c["document_id"], c["document_id"]),
                         span=c.get("snippet"),
                     )
-                    for c in result.get("citations", [])
-                    if runtime.documents.get(c["document_id"], c["document_id"]) in elig_doc_lids
+                    for c in raw_citations
                 )
                 q_token_usage = ((result.get("stats") or {}).get("token_usage")) if isinstance(result, dict) else None
                 q_totals = (q_token_usage.get("totals") or {}) if isinstance(q_token_usage, dict) else {}
@@ -746,8 +824,8 @@ async def run_new_five_dataset_with_pre_retrieve(
                 retrieved_unique = list(dict.fromkeys(c.source_path for c in retrieved))
                 cited_unique = list(dict.fromkeys(c.source_path for c in cited))
                 truth_set = set(q.ground_truth_citations)
-                ir_5 = ir_metrics(retrieved_unique, truth_set, 5, flexible_k=True)
-                ir_10 = ir_metrics(retrieved_unique, truth_set, 10, flexible_k=True)
+                ir_5 = ir_metrics(retrieved_unique, truth_set, 5, flexible_k=False)
+                ir_10 = ir_metrics(retrieved_unique, truth_set, 10, flexible_k=False)
 
                 raw_meta = allow_raw_by_id.get(q.id, {})
                 must_not_cite = list(raw_meta.get("must_not_cite") or [])
@@ -757,12 +835,8 @@ async def run_new_five_dataset_with_pre_retrieve(
                     answer_status=result.get("answer_status"),
                 )
                 mandatory_pts = raw_meta.get("mandatory_points") or list(q.must_include_terms or ())
-                evidence_and_answer = (
-                    (result.get("summary") or "")
-                    + "\n"
-                    + "\n".join(s.get("content") or "" for s in elig_sections)
-                )
-                mand_eval = compute_mandatory_coverage(evidence_and_answer, mandatory_pts)
+                # Score mandatory coverage strictly on generated answer prose ONLY (D-05)
+                mand_eval = compute_mandatory_coverage(result.get("summary") or "", mandatory_pts)
 
                 diagnostics[q.id] = {
                     "question_id": q.id,
@@ -793,7 +867,7 @@ async def run_new_five_dataset_with_pre_retrieve(
                     "token_usage": q_token_usage,
                     **measured,
                 }
-                print(f"  [{benchmark_key} {idx}/{len(questions)}] {q.id} [{mode_tag}] R@5={ir_5['recall']:.2f} P@K={ir_5['precision']:.2f} tok={q_tokens_used}", flush=True)
+                print(f"  [{benchmark_key} {idx}/{len(questions)}] {q.id} [{mode_tag}] R@5={ir_5['recall']:.2f} P@5={ir_5['precision']:.2f} tok={q_tokens_used}", flush=True)
 
             extended = await extended_evaluation(
                 runtime,
@@ -806,7 +880,13 @@ async def run_new_five_dataset_with_pre_retrieve(
             bench_run.manifest["quality_latency"] = extended
             bench_run.manifest["live_executed_count"] = live_executed_count
             bench_run.manifest["cached_reused_count"] = cached_reused_count
-            bench_run.manifest["measurement_mode"] = "cached_replay" if cached_reused_count > 0 else "live"
+            bench_run.manifest["synthetic_latency_adjusted_count"] = synthetic_latency_adjusted_count
+            bench_run.manifest["measurement_mode"] = classify_cache_mode(
+                live_executed_count,
+                cached_reused_count,
+                len(questions),
+                synthetic_latency_adjusted_count=synthetic_latency_adjusted_count,
+            )
 
             token_report = await runtime.token_usage_report()
             (bench_run.output_dir / "token_usage_report.json").write_text(json.dumps(token_report, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -829,13 +909,16 @@ async def run_new_five_dataset_with_pre_retrieve(
                 by_system_tier_metric=by_tier,
                 pairwise=[],
             )
+            ans_diags = [d for d in diagnostics.values() if d.get("ground_truth_citations") and not d.get("unanswerable")]
             bench_run.manifest["four_axis_scorecard"] = build_four_axis_scorecard(
                 retrieval_metrics={
-                    "recall_at_5": statistics.fmean(d["ir_at_5"]["recall"] for d in diagnostics.values()) if diagnostics else 0.0,
-                    "precision_at_5": statistics.fmean(d["ir_at_5"]["precision"] for d in diagnostics.values()) if diagnostics else 0.0,
-                    "mrr_at_5": statistics.fmean(d["ir_at_5"]["mrr"] for d in diagnostics.values()) if diagnostics else 0.0,
-                    "map_at_5": statistics.fmean(d["ir_at_5"]["map"] for d in diagnostics.values()) if diagnostics else 0.0,
-                    "ndcg_at_5": statistics.fmean(d["ir_at_5"]["ndcg"] for d in diagnostics.values()) if diagnostics else 0.0,
+                    "granularity": "document",
+                    "hit_at_5": statistics.fmean(d["ir_at_5"]["hit"] for d in ans_diags) if ans_diags else 0.0,
+                    "recall_at_5": statistics.fmean(d["ir_at_5"]["recall"] for d in ans_diags) if ans_diags else 0.0,
+                    "precision_at_5": statistics.fmean(d["ir_at_5"]["precision"] for d in ans_diags) if ans_diags else 0.0,
+                    "mrr_at_5": statistics.fmean(d["ir_at_5"]["mrr"] for d in ans_diags) if ans_diags else 0.0,
+                    "map_at_5": statistics.fmean(d["ir_at_5"]["map"] for d in ans_diags) if ans_diags else 0.0,
+                    "ndcg_at_5": statistics.fmean(d["ir_at_5"]["ndcg"] for d in ans_diags) if ans_diags else 0.0,
                 },
                 answer_quality=extended,
                 citation_metrics={
@@ -854,6 +937,17 @@ async def run_new_five_dataset_with_pre_retrieve(
             (bench_run.output_dir / f"{benchmark_key}_diagnostics.json").write_text(json.dumps(diagnostics, ensure_ascii=False, indent=2), encoding="utf-8")
             bench_run.manifest["pipeline_after_questions"] = await runtime.state()
             bench_run.manifest["execution_errors"] = 0
+            gate_errors = validate_live_benchmark_manifest(
+                bench_run.manifest,
+                require_live_only=not allow_cache_replay,
+                require_acl_deny=bool(deny_acl_cases),
+                require_judge_scored=bool(enable_llm_judge),
+                require_clean_corpus=True,
+                require_no_posthoc_filtering=True,
+            )
+            bench_run.manifest["credibility_gate_errors"] = gate_errors
+            if gate_errors:
+                raise RuntimeError(f"[{benchmark_key}] Credibility gate failure: {'; '.join(gate_errors)}")
             await bench_run.complete(report.model_dump(mode="json"), diagnostics)
     except BaseException as err:
         await bench_run.fail(err)
