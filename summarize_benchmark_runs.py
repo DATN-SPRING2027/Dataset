@@ -13,7 +13,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SAG = ROOT.parent / 'sag-laya-integration/SAG'
+_DEFAULT_SAG = ROOT.parent / 'sag-laya-integration/SAG'
+_WORKTREE_SAG = (
+    ROOT.parents[2] / 'sag-laya-integration/SAG'
+    if len(ROOT.parents) >= 3
+    else _DEFAULT_SAG
+)
+SAG = Path(os.environ['SAG_ROOT']).resolve() if os.environ.get('SAG_ROOT') else (
+    _DEFAULT_SAG if _DEFAULT_SAG.is_dir() else _WORKTREE_SAG
+)
 os.chdir(SAG)
 sys.path[:0] = [str(SAG / 'apps/api'), str(ROOT)]
 
@@ -29,7 +37,53 @@ from sag_api.db.models import Source
 from sag_api.services.search_unit_retrieval_service import _load_current_ready_versions_checked
 
 
+def _resolve_suite_artifacts(benchmark_key: str, manifest: dict) -> dict:
+    """Resolve fixture root, question file, report filename, and question ID key for any suite."""
+    directory = Path(manifest['output_dir'])
+    if benchmark_key == 'retrievalci_v0':
+        fixture_root = ROOT / 'RetrievalCI_Bench_v0_2026'
+        question_path = fixture_root / 'examples/rag_eval/bench_v0/questions.jsonl'
+        report_candidates = [directory / 'bench_v0_with_sag.json']
+        qid_field = 'id'
+        report_kind = 'comparison_report'
+    elif benchmark_key == 'vn_mteb':
+        fixture_root = ROOT / 'VN_MTEB_RAG_Bench_2026'
+        question_path = fixture_root / 'data/questions.jsonl'
+        report_candidates = [directory / 'vn_mteb_sag_results.json', directory / 'vn_mteb_sag.json']
+        qid_field = 'question_id'
+        report_kind = 'vn_mteb'
+    elif benchmark_key == 'wixqa_enterprise':
+        fixture_root = ROOT / 'RetrievalCI_Bench_v0_2026'
+        question_path = fixture_root / 'examples/third_party/wixqa/questions.jsonl'
+        report_candidates = [directory / 'wixqa_enterprise_with_sag.json']
+        qid_field = 'id'
+        report_kind = 'comparison_report'
+    else:
+        fixture_root = Path(manifest.get('root') or (ROOT / '.materialized' / benchmark_key))
+        question_path = Path(manifest.get('question_path') or (fixture_root / 'questions.jsonl'))
+        report_candidates = [directory / f'{benchmark_key}_with_sag.json']
+        qid_field = 'id'
+        report_kind = 'comparison_report'
+
+    report_path = next((p for p in report_candidates if p.is_file()), report_candidates[0])
+    return {
+        'fixture_root': fixture_root,
+        'question_path': question_path,
+        'report_path': report_path,
+        'qid_field': qid_field,
+        'report_kind': report_kind,
+    }
+
+
+def _build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('run_ids', nargs='+', help='One or more completed benchmark run IDs to verify and summarize.')
+    return parser
+
+
 async def main(run_ids: list[str]) -> None:
+    if not run_ids:
+        raise ValueError('At least one benchmark run_id is required')
     async with engine.connect() as connection:
         schemas = (await connection.scalars(text('''SELECT table_schema FROM information_schema.tables
             WHERE table_name='benchmark_runs' AND (table_schema='sag' OR table_schema LIKE 'sag_bench_%')'''))).all()
@@ -45,14 +99,14 @@ async def main(run_ids: list[str]) -> None:
             assert row['status'] == 'COMPLETED', f'{run_id} is not complete'
             records.append(dict(row))
     assert len({r['user_id'] for r in records}) == 1
-    assert {r['benchmark_key'] for r in records} == {'retrievalci_v0', 'vn_mteb'}
+    assert len({r['benchmark_key'] for r in records}) == len(records), 'Duplicate benchmark_key in verification batch'
     assert len({r['project_id'] for r in records}) == len(records)
     assert len({r['source_id'] for r in records}) == len(records)
     assert len({r['qdrant_collection'] for r in records}) == len(records)
     batch = ROOT / 'reports' / ('verified-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
     batch.mkdir(parents=True, exist_ok=False)
     checks = []
-    lines = ['# Hai benchmark SAG — dữ liệu và kết quả đã lưu trong PostgreSQL', '',
+    lines = [f'# {len(records)} Benchmark SAG — dữ liệu và kết quả đã lưu trong PostgreSQL', '',
              f"Account chung: `{records[0]['user_id']}`. Bảng kết quả: " + ', '.join(
                  f"`{r['data_schema']}.benchmark_runs`" for r in records) + '.', '',
              '| Benchmark | Project | Tài liệu | Câu SAG chạy mới | Trạng thái |',
@@ -67,19 +121,19 @@ async def main(run_ids: list[str]) -> None:
     async with httpx.AsyncClient(base_url=settings.sag_qdrant_url.rstrip('/'), headers=headers, timeout=30) as client:
         for row in records:
             manifest = row['manifest_json']
-            directory = Path(manifest['output_dir'])
-            ci = row['benchmark_key'] == 'retrievalci_v0'
-            fixture_root = ROOT / ('RetrievalCI_Bench_v0_2026' if ci else 'VN_MTEB_RAG_Bench_2026')
-            question_path = fixture_root / ('examples/rag_eval/bench_v0/questions.jsonl' if ci else 'data/questions.jsonl')
+            suite = _resolve_suite_artifacts(row['benchmark_key'], manifest)
+            fixture_root = suite['fixture_root']
+            question_path = suite['question_path']
+            report_path = suite['report_path']
+            is_comparison = suite['report_kind'] == 'comparison_report'
             assert hashlib.sha256(question_path.read_bytes()).hexdigest() == manifest['questions_sha256']
             assert all(hashlib.sha256((fixture_root/p).read_bytes()).hexdigest() == h for p,h in manifest['corpus_sha256'].items())
-            output = directory / ('bench_v0_with_sag.json' if ci else 'vn_mteb_sag_results.json')
-            report = json.loads(output.read_text(encoding='utf-8'))
+            report = json.loads(report_path.read_text(encoding='utf-8'))
             assert report == row['results_json'], 'File and persisted DB results differ'
-            fresh = [r for r in report['rows'] if r['system']=='sag_engine'] if ci else report['questions']
+            fresh = [r for r in report['rows'] if r['system']=='sag_engine'] if is_comparison else report['questions']
             questions = [json.loads(s) for s in question_path.read_text(encoding='utf-8').splitlines() if s.strip()]
             assert len(fresh) == len(questions) == manifest['questions']
-            assert {r['question_id'] for r in fresh} == {q['id' if ci else 'question_id'] for q in questions}
+            assert {r['question_id'] for r in fresh} == {q[suite['qid_field']] for q in questions}
             schema = row['data_schema']
             assert re.fullmatch(r'sag(?:_bench_[a-z0-9_]+)?', schema)
             url = make_url(settings.database_url)
@@ -108,12 +162,12 @@ async def main(run_ids: list[str]) -> None:
                 raise ValueError(f"Benchmark {row['id']} failed credibility gates: {'; '.join(manifest_errors)}")
             diag_rows = (
                 list((row.get('diagnostics_json') or {}).values())
-                if ci
+                if is_comparison
                 else list(report.get('questions') or [])
             )
             lat_check = latency_summary(diag_rows, strict_invariants=True)
             assert not lat_check['invariant_violations'], f"Latency invariant errors: {lat_check['invariant_violations']}"
-            checks.append({'run_id':row['id'],'project_id':row['project_id'],'source_id':row['source_id'],
+            checks.append({'run_id':row['id'],'benchmark_key':row['benchmark_key'],'project_id':row['project_id'],'source_id':row['source_id'],
                            'user_id':row['user_id'],'documents_ready':len(ready),'fresh_queries':len(fresh),
                            'file_equals_db':True,'dataset_hashes_verified':True,'cross_project_read_blocked':True,
                            'foreign_project_points':0,'latency_invariants_ok':True,
@@ -126,11 +180,12 @@ async def main(run_ids: list[str]) -> None:
         manifest = row['manifest_json']
         lines += ['', '## ' + row['benchmark_key'], '', f"- Run ID: `{row['id']}`.",
                   f"- File report: `{manifest['output_dir']}`."]
-        if row['benchmark_key'] == 'retrievalci_v0':
+        if 'by_system_metric' in report and 'sag_engine' in (report.get('by_system_metric') or {}):
             metrics = report['by_system_metric']['sag_engine']
             lines += [f"- Recall: {100*metrics['retrieval_source_recall']:.2f}%; precision: {100*metrics['retrieval_source_precision']:.2f}%.",
-                      f"- P50 retrieval: {metrics.get('retrieval_latency_ms_p50')} ms.",
-                      '- Các row provider khác là tham chiếu lịch sử, không chạy lại và không bảo đảm cùng protocol.']
+                      f"- P50 retrieval: {metrics.get('retrieval_latency_ms_p50')} ms."]
+            if row['benchmark_key'] == 'retrievalci_v0':
+                lines.append('- Các row provider khác là tham chiếu lịch sử, không chạy lại và không bảo đảm cùng protocol.')
         elif 'summary' in report:
             summary = report['summary']
             ndcg_k = '10' if '10' in summary['retrieval'] else '5'
@@ -205,7 +260,5 @@ async def main(run_ids: list[str]) -> None:
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('run_ids', nargs=2)
-    args = parser.parse_args()
+    args = _build_arg_parser().parse_args()
     asyncio.run(main(args.run_ids))

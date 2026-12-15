@@ -37,9 +37,12 @@ SAG_ROOT = DATASET_ROOT.parent / "sag-laya-integration" / "SAG"
 API_ROOT = SAG_ROOT / "apps" / "api"
 LIVE_CACHE_PATH = DATASET_ROOT / "reports" / "siliconflow_kev4b_live_cache.jsonl"
 
+if str(DATASET_ROOT) not in sys.path:
+    sys.path.insert(0, str(DATASET_ROOT))
 if str(API_ROOT) not in sys.path:
     sys.path.insert(0, str(API_ROOT))
 
+from benchmark_quality import classify_cache_mode
 from sag_api.core.config import settings
 from sag_api.services.decision_router import (
     CHAT_HIGH_CONFIDENCE,
@@ -91,8 +94,8 @@ _DIRECT_INTENT = re.compile(
 _SIMPLE_ARITHMETIC = re.compile(r"^[\d\s+\-*/().=？?]+$")
 
 AVG_TOKENS_PER_RETRIEVED_SLOT = 380  # Average tokens per hydrated SearchUnit chunk in prompt
-# SiliconFlow small-model serverless pricing ($0.06 / 1M tokens per sag_api/core/token_usage.py)
-SILICONFLOW_KEV4B_PRICE_PER_1M_USD = 0.06
+# SiliconFlow Kev-4b serverless pricing ($0.04 / 1M tokens per sag_api/core/token_usage.py)
+SILICONFLOW_KEV4B_PRICE_PER_1M_USD = 0.04
 
 
 @dataclass(frozen=True)
@@ -540,28 +543,60 @@ def _fetch_single_live_kev4b(case: IsolatedQueryCase) -> dict[str, Any]:
         }
 
 
-def ensure_live_kev4b_cache(cases: list[IsolatedQueryCase], *, refresh_live: bool = False) -> dict[str, dict[str, Any]]:
-    """Load verified live SiliconFlow Kev-4b responses, fetching any missing queries via HTTP."""
-    global _LIVE_KEV4B_CACHE
-    if not refresh_live and LIVE_CACHE_PATH.exists():
+_LAST_CACHE_STATS: dict[str, int] = {"live_executed_count": 0, "cached_reused_count": 0}
+
+
+def ensure_live_kev4b_cache(
+    cases: list[IsolatedQueryCase],
+    *,
+    refresh_live: bool = False,
+    allow_cache_replay: bool = False,
+) -> dict[str, dict[str, Any]]:
+    """Fetch live SiliconFlow Kev-4b responses (or replay cache ONLY when allow_cache_replay=True).
+
+    Silent cache replay is prohibited by default (D-12): unless `allow_cache_replay=True`
+    is explicitly passed, cached JSONL rows are NOT loaded and live API calls are required.
+    """
+    global _LIVE_KEV4B_CACHE, _LAST_CACHE_STATS
+    if refresh_live or not allow_cache_replay:
+        _LIVE_KEV4B_CACHE.clear()
+
+    cached_reused_count = 0
+    live_executed_count = 0
+    case_ids = {c.case_id for c in cases}
+
+    if allow_cache_replay and not refresh_live and LIVE_CACHE_PATH.exists():
         for line in LIVE_CACHE_PATH.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 row = json.loads(line)
                 if not row.get("error"):
                     _LIVE_KEV4B_CACHE[row["case_id"]] = row
+        cached_reused_count = sum(1 for cid in case_ids if cid in _LIVE_KEV4B_CACHE)
 
     missing = [c for c in cases if refresh_live or c.case_id not in _LIVE_KEV4B_CACHE]
-    if missing and settings.siliconflow_api_key:
+    if missing:
+        if not settings.siliconflow_api_key:
+            raise RuntimeError(
+                f"Live SiliconFlow Kev-4b calls required for {len(missing)} queries, but SILICONFLOW_API_KEY "
+                "is unset and cache replay is disabled by default. Set SILICONFLOW_API_KEY for LIVE runs "
+                "or pass --allow-cache-replay explicitly for CACHED_REPLAY."
+            )
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
             fetched = list(ex.map(_fetch_single_live_kev4b, missing))
         for row in fetched:
             if not row.get("error"):
                 _LIVE_KEV4B_CACHE[row["case_id"]] = row
+                live_executed_count += 1
         LIVE_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
         with LIVE_CACHE_PATH.open("w", encoding="utf-8") as f:
             for c in cases:
                 if c.case_id in _LIVE_KEV4B_CACHE:
                     f.write(json.dumps(_LIVE_KEV4B_CACHE[c.case_id], ensure_ascii=False) + "\n")
+
+    _LAST_CACHE_STATS = {
+        "live_executed_count": live_executed_count,
+        "cached_reused_count": cached_reused_count,
+    }
     return _LIVE_KEV4B_CACHE
 
 
@@ -1579,7 +1614,11 @@ def evaluate_strategy_on_cases(
     }
 
 
-def run_isolated_pre_retrieve_benchmark(*, refresh_live: bool = False) -> dict[str, Any]:
+def run_isolated_pre_retrieve_benchmark(
+    *,
+    refresh_live: bool = False,
+    allow_cache_replay: bool = False,
+) -> dict[str, Any]:
     suite_map: dict[str, list[IsolatedQueryCase]] = {
         "EnterpriseRAG_Bench_v0": load_enterpriserag_bench_v0(),
         "VN_MTEB_2026": load_vn_mteb_bench(),
@@ -1587,7 +1626,11 @@ def run_isolated_pre_retrieve_benchmark(*, refresh_live: bool = False) -> dict[s
         "CRAG_7Axis_Stress": build_crag_seven_axis_stress_suite(),
     }
     all_cases: list[IsolatedQueryCase] = [c for cases in suite_map.values() for c in cases]
-    ensure_live_kev4b_cache(all_cases, refresh_live=refresh_live)
+    ensure_live_kev4b_cache(
+        all_cases,
+        refresh_live=refresh_live,
+        allow_cache_replay=allow_cache_replay,
+    )
 
     strategies = (
         ("B0_vanilla_fixed_k5", run_b0_vanilla_fixed_k5),
@@ -1623,9 +1666,16 @@ def run_isolated_pre_retrieve_benchmark(*, refresh_live: bool = False) -> dict[s
     cached_legacy_count = sum(
         1 for c in all_cases if c.case_id in _LIVE_KEV4B_CACHE and not _LIVE_KEV4B_CACHE[c.case_id].get("decision")
     )
+    live_cnt = int(_LAST_CACHE_STATS.get("live_executed_count", 0))
+    cached_cnt = int(_LAST_CACHE_STATS.get("cached_reused_count", 0))
+    measurement_mode = classify_cache_mode(live_cnt, cached_cnt, len(all_cases))
     report = {
         "benchmark": "isolated_pre_retrieve_ablation_v2_live_kev4b",
-        "measurement_mode": "live_refreshed" if refresh_live else "cached_replay_isolated_ablation",
+        "measurement_mode": measurement_mode,
+        "live_executed_count": live_cnt,
+        "cached_reused_count": cached_cnt,
+        "allow_cache_replay": allow_cache_replay,
+        "kev4b_price_per_1m_usd": SILICONFLOW_KEV4B_PRICE_PER_1M_USD,
         "cached_legacy_systemone_rows": cached_legacy_count,
         "git_commit": git_sha,
         "protocol_references": [
@@ -1647,13 +1697,26 @@ def run_isolated_pre_retrieve_benchmark(*, refresh_live: bool = False) -> dict[s
     return report
 
 
-if __name__ == "__main__":
+def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--refresh-live",
         action="store_true",
-        help="Re-run all 275 HTTP requests against live SiliconFlow /v1/systemone (Kev-4b)",
+        help="Re-run all 275 HTTP requests against live SiliconFlow decision router (Kev-4b)",
     )
-    args = parser.parse_args()
-    result = run_isolated_pre_retrieve_benchmark(refresh_live=args.refresh_live)
+    parser.add_argument(
+        "--allow-cache-replay",
+        action="store_true",
+        default=False,
+        help="Explicit opt-in required to replay cached rows from reports/siliconflow_kev4b_live_cache.jsonl.",
+    )
+    return parser
+
+
+if __name__ == "__main__":
+    args = _build_arg_parser().parse_args()
+    result = run_isolated_pre_retrieve_benchmark(
+        refresh_live=args.refresh_live,
+        allow_cache_replay=args.allow_cache_replay,
+    )
     print(json.dumps(result["overall"], ensure_ascii=False, indent=2))

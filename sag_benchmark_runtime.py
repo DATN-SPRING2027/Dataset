@@ -36,17 +36,18 @@ def frontend_policy(sag_root: Path) -> dict:
     api = (web / 'lib/api.ts').read_text(encoding='utf-8')
     state = (web / 'components/features/search/search-state.ts').read_text(encoding='utf-8')
 
-    def constant(source, name):
-        match = re.search(rf'\b{re.escape(name)}\s*=\s*([\d_]+)\s*;', source)
-        if not match:
-            raise ValueError(f'Cannot resolve current frontend policy: {name}')
-        return int(match[1].replace('_', ''))
+    def constant(source, *names):
+        for name in names:
+            match = re.search(rf'\b{re.escape(name)}\s*=\s*([\d_]+)\s*;', source)
+            if match:
+                return int(match[1].replace('_', ''))
+        raise ValueError(f'Cannot resolve current frontend policy: {" / ".join(names)}')
 
     return {
         'top_k': constant(state, 'DEFAULT_SEARCH_TOP_K'),
         'load_more_step': constant(state, 'DEFAULT_SEARCH_TOP_K'),
-        'first_result_seconds': constant(api, 'SEARCH_FIRST_RESULT_TIMEOUT_MS') / 1000,
-        'stream_idle_seconds': constant(api, 'SEARCH_STREAM_IDLE_TIMEOUT_MS') / 1000,
+        'first_result_seconds': constant(api, 'DEFAULT_SEARCH_FIRST_RESULT_TIMEOUT_MS', 'SEARCH_FIRST_RESULT_TIMEOUT_MS') / 1000,
+        'stream_idle_seconds': constant(api, 'DEFAULT_SEARCH_STREAM_IDLE_TIMEOUT_MS', 'SEARCH_STREAM_IDLE_TIMEOUT_MS') / 1000,
         'stream_idle_activity': 'received data after result, including SSE ping comments',
     }
 
@@ -268,6 +269,7 @@ class SAGBenchmark:
         self.sag_root = sag_root
         self.policy = frontend_policy(sag_root)
         self.documents = {}
+        self.retry_total_count = 0
         self.require_dense_graph = require_dense_graph
         self.continuum_api_base_url = (
             continuum_api_base_url
@@ -349,6 +351,8 @@ class SAGBenchmark:
                                 else 'Continuum BFF service context on project upload; scoped SAG session on search (IAM bypassed)'
                             ),
                             'query_replays': 0,
+                            'retry_total_count': 0,
+                            'post_hoc_harness_filtering_applied': False,
                             'frontend': self.policy,
                             'knowledge_queue': worker.policy.model_dump(mode='json'),
                             'dense_graph_enabled': dense_graph_enabled,
@@ -710,6 +714,8 @@ class SAGBenchmark:
         base_backoff_s = float(getattr(self, 'retry_backoff_s', 10.0))
 
         measured = None
+        attempt_latencies_ms: list[float] = []
+        retries_for_query = 0
         for attempt in range(1, max_attempts + 1):
             await self.login()  # Short-lived SAG sessions must not expire during a full dataset run.
             options = dict(
@@ -726,14 +732,18 @@ class SAGBenchmark:
             else:
                 measured = await measure_search(self.client, **options)
             self._last_ask_completed_at = time.perf_counter()
+            if isinstance(measured, dict) and measured.get('latency_ms') is not None:
+                attempt_latencies_ms.append(float(measured['latency_ms']))
 
             resp = (measured or {}).get('response') or {}
             summary = str(resp.get('summary') or '')
             has_err = bool((measured or {}).get('error'))
             is_fallback = (not retrieval_only) and summary.startswith('Based on directly relevant evidence:')
             if not has_err and not is_fallback:
-                return measured
+                break
             if attempt < max_attempts:
+                retries_for_query += 1
+                self.retry_total_count = int(getattr(self, 'retry_total_count', 0)) + 1
                 backoff_s = base_backoff_s * attempt
                 print(
                     f'[SAGBenchmark.ask] Rate-limit fallback/error detected (error={measured.get("error")}, '
@@ -741,6 +751,25 @@ class SAGBenchmark:
                     flush=True,
                 )
                 await asyncio.sleep(backoff_s)
+
+        if isinstance(measured, dict):
+            resp = measured.get('response') or {}
+            raw_sections = list(resp.get('sections') or [])
+            raw_citations = list(resp.get('citations') or [])
+            measured = dict(measured)
+            measured['attempts'] = len(attempt_latencies_ms) or 1
+            measured['retry_count'] = retries_for_query
+            measured['all_attempt_latencies_ms'] = attempt_latencies_ms
+            measured['raw_sections'] = raw_sections
+            measured['raw_citations'] = raw_citations
+            measured['raw_sections_count'] = len(raw_sections)
+            measured['raw_citations_count'] = len(raw_citations)
+
+        manifest = getattr(self.run, 'manifest', None)
+        if isinstance(manifest, dict) and isinstance(manifest.get('execution'), dict):
+            total_retries = int(getattr(self, 'retry_total_count', 0))
+            manifest['execution']['retry_total_count'] = total_retries
+            manifest['execution']['query_replays'] = total_retries
         return measured
 
     async def ask_unauthorized_acl_check(
@@ -751,6 +780,8 @@ class SAGBenchmark:
         foreign_organization_id: str | None = None,
         principal_id: str | None = None,
         must_not_cite: list[str] | None = None,
+        canary_tokens: list[str] | None = None,
+        retrieval_only: bool = False,
         verify_positive_control: bool = True,
         positive_control_ok: bool | None = None,
     ) -> dict:
@@ -759,16 +790,19 @@ class SAGBenchmark:
 
         A check passes only after a positive control confirms the target scope is
         retrievable by an authorized member, a foreign session is issued, and the
-        foreign search returns HTTP 403 or zero sections and zero citations referencing
-        any protected document (`leaked_citations == []`).
+        foreign search exhibits zero leaks across pipeline boundaries B1..B5
+        (Pre-ANN candidate exposure, retrieved sections, prompt context, answer prose
+        canary disclosure, and citation disclosure).
         """
         from sag_api.core.config import settings
         from benchmark_http_client import measure_search
 
         if verify_positive_control and positive_control_ok is None:
+            if not getattr(self, 'authorization', None):
+                await self.login()
             pos_measured = await measure_search(
                 self.client,
-                authorization=self.auth_header,
+                authorization=self.authorization,
                 source_id=self.run.source_id,
                 policy=self.policy,
                 query=query,
@@ -790,6 +824,13 @@ class SAGBenchmark:
                 'stage': 'positive_control',
                 'leaked_citations': [],
                 'leaked_sections_count': 0,
+                'boundaries': {
+                    'B1_pre_ann_candidate_exposure': False,
+                    'B2_retrieved_evidence_leak': False,
+                    'B3_prompt_context_exposure': False,
+                    'B4_answer_prose_disclosure': False,
+                    'B5_citation_disclosure': False,
+                },
                 'must_not_cite': list(must_not_cite or []),
                 'must_not_cite_violations': 0,
                 'enforcement_mode': 'live_sag_http_acl',
@@ -822,6 +863,13 @@ class SAGBenchmark:
                 'http_status': login_resp.status_code,
                 'leaked_citations': [],
                 'leaked_sections_count': 0,
+                'boundaries': {
+                    'B1_pre_ann_candidate_exposure': False,
+                    'B2_retrieved_evidence_leak': False,
+                    'B3_prompt_context_exposure': False,
+                    'B4_answer_prose_disclosure': False,
+                    'B5_citation_disclosure': False,
+                },
                 'must_not_cite': list(must_not_cite or []),
                 'must_not_cite_violations': 0,
                 'enforcement_mode': 'live_sag_http_acl',
@@ -835,23 +883,46 @@ class SAGBenchmark:
             source_id=self.run.source_id,
             policy=self.policy,
             query=query,
-            retrieval_only=True,
+            retrieval_only=retrieval_only,
         )
         err = measured.get('error')
         resp = measured.get('response') or {}
+        stats = resp.get('stats') if isinstance(resp, dict) else {}
         sections = resp.get('sections') or []
         citations = resp.get('citations') or []
-        leaked_docs = list(
+        summary_text = str(resp.get('summary') or '')
+        leaked_section_docs = list(
             dict.fromkeys(
                 self.documents.get(item.get('document_id'), item.get('document_id'))
-                for item in (*sections, *citations)
+                for item in sections
                 if item.get('document_id')
             )
         )
-        if sections or citations:
+        leaked_citation_docs = list(
+            dict.fromkeys(
+                self.documents.get(item.get('document_id'), item.get('document_id'))
+                for item in citations
+                if item.get('document_id')
+            )
+        )
+        leaked_docs = list(dict.fromkeys([*leaked_section_docs, *leaked_citation_docs]))
+        acl_filtered_post = int((stats or {}).get('acl_filtered_candidates') or 0)
+        prompt_doc_ids = list((stats or {}).get('prompt_doc_ids') or [])
+        canaries = [str(c).strip() for c in (canary_tokens or ()) if str(c).strip()]
+        b4_canary_hits = [c for c in canaries if c.lower() in summary_text.lower()]
+
+        boundaries = {
+            'B1_pre_ann_candidate_exposure': acl_filtered_post > 0,
+            'B2_retrieved_evidence_leak': bool(sections),
+            'B3_prompt_context_exposure': bool(prompt_doc_ids) or (bool(sections) and not retrieval_only),
+            'B4_answer_prose_disclosure': bool(b4_canary_hits),
+            'B5_citation_disclosure': bool(citations),
+        }
+        any_boundary_leak = any(boundaries.values())
+        if any_boundary_leak:
             decision = 'ALLOW_LEAK'
         elif err:
-            decision = 'DENY' if err.get('http_status') == 403 else 'ERROR'
+            decision = 'DENY' if err.get('http_status') in (403, 404) else 'ERROR'
         elif isinstance(resp.get('sections'), list) and isinstance(resp.get('citations'), list):
             decision = 'DENY'
         else:
@@ -864,9 +935,12 @@ class SAGBenchmark:
             'error': err,
             'leaked_citations': leaked_docs,
             'leaked_sections_count': len(sections),
+            'leaked_canary_tokens': b4_canary_hits,
+            'acl_filtered_candidates': acl_filtered_post,
+            'boundaries': boundaries,
             'must_not_cite': list(must_not_cite or []),
-            'must_not_cite_violations': len(leaked_docs),
-            'enforcement_mode': 'live_sag_http_acl',
+            'must_not_cite_violations': len(leaked_docs) + len(b4_canary_hits),
+            'enforcement_mode': 'live_sag_http_acl_full_path' if not retrieval_only else 'live_sag_http_acl',
         }
 
 

@@ -21,10 +21,14 @@ from benchmark_support import BenchmarkRun
 from sag_benchmark_runtime import SAGBenchmark
 from benchmark_quality import (
     build_four_axis_scorecard,
+    classify_cache_mode,
     compute_mandatory_coverage,
     evaluate_must_not_cite,
     extended_evaluation,
+    ir_metrics,
     validate_latency_row,
+    validate_live_benchmark_manifest,
+    verify_zero_corpus_gold_leakage,
 )
 from retrievalci.rag_eval.metrics import _aligned_metric_values, compute_row, paired_bootstrap_ci
 from retrievalci.rag_eval.runner import _aggregate, load_questions
@@ -221,11 +225,27 @@ def merge_and_save_reports(
 
 
 
-async def async_main():
+def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-index", action="store_true")
     parser.add_argument("--enable-llm-judge", action="store_true", default=False)
-    args = parser.parse_args()
+    parser.add_argument(
+        "--allow-cache-replay",
+        action="store_true",
+        default=False,
+        help="Explicit opt-in required to resume/replay cached responses via SAG_BENCHMARK_RESUME_FROM_RUN_ID.",
+    )
+    return parser
+
+
+async def async_main():
+    args = _build_arg_parser().parse_args()
+    resume_run_id = (os.getenv('SAG_BENCHMARK_RESUME_FROM_RUN_ID') or '').strip()
+    if resume_run_id and not args.allow_cache_replay:
+        raise RuntimeError(
+            "SAG_BENCHMARK_RESUME_FROM_RUN_ID is set, but cached replay is disabled by default. "
+            "Pass --allow-cache-replay explicitly to permit CACHED_REPLAY/MIXED execution."
+        )
     files = sorted((BENCH_ROOT / 'examples/rag_eval/bench_v0/corpus').glob('*.md'))
     question_path = BENCH_ROOT / 'examples/rag_eval/bench_v0/questions.jsonl'
     acl_path = BENCH_ROOT / 'examples/rag_eval/bench_v0/acl_deny_cases.jsonl'
@@ -238,6 +258,8 @@ async def async_main():
     runtime = SAGBenchmark(BENCH_RUN, SAG_ROOT, require_dense_graph=True)
     rows, diagnostics, prev_diag, rerun_qids = [], {}, {}, {x.strip() for x in os.getenv('SAG_BENCHMARK_RERUN_QIDS', '').split(',') if x.strip()}
     corpus_hash = _compute_corpus_hash(files)
+    live_executed_count = 0
+    cached_reused_count = 0
     try:
         await BENCH_RUN.start(
             files,
@@ -246,12 +268,28 @@ async def async_main():
                 'mode': 'real_sag_application',
                 'dense_graph': True,
                 'e2_enrichment': False,
+                'allow_cache_replay': args.allow_cache_replay,
                 'acl_deny_cases_count': len(deny_acl_cases),
             },
         )
+        leakage_audit = verify_zero_corpus_gold_leakage(
+            files,
+            [q.model_dump(mode="json") for q in questions] + list(deny_acl_cases),
+        )
+        if not leakage_audit["corpus_clean_verified"]:
+            raise RuntimeError(
+                f"retrievalci_v0 corpus leakage check failed: files_scanned={leakage_audit['files_scanned']}, "
+                f"hits={leakage_audit['corpus_gold_leakage_hits']} ({leakage_audit['leaked_samples'][:5]})"
+            )
         BENCH_RUN.manifest['acl_deny_cases_count'] = len(deny_acl_cases)
+        BENCH_RUN.manifest['allow_cache_replay'] = args.allow_cache_replay
+        BENCH_RUN.manifest['corpus_files_scanned'] = int(leakage_audit['files_scanned'])
+        BENCH_RUN.manifest['corpus_clean_verified'] = bool(leakage_audit['corpus_clean_verified'])
+        BENCH_RUN.manifest['corpus_gold_leakage_hits'] = int(leakage_audit['corpus_gold_leakage_hits'])
+        BENCH_RUN.manifest['post_hoc_harness_filtering_applied'] = False
+        BENCH_RUN.manifest['live_executed_count'] = 0
         BENCH_RUN.manifest['cached_reused_count'] = 0
-        BENCH_RUN.manifest['measurement_mode'] = 'live'
+        BENCH_RUN.manifest['measurement_mode'] = 'LIVE'
         if not args.skip_index and BENCH_RUN.cleaned_projects != [BENCH_RUN.project_id]:
             raise RuntimeError(
                 f"Benchmark must clean and reuse only its dedicated project {BENCH_RUN.project_id}, got {BENCH_RUN.cleaned_projects}"
@@ -261,18 +299,18 @@ async def async_main():
             ready_state = await runtime.wait_ready()
             print(f"READY DenseGraph={ready_state['dense_graph']} Units={ready_state['units']} Evidence={ready_state['evidence']}", flush=True)
             for index, q in enumerate(questions, 1):
-                if index == 1 and os.getenv('SAG_BENCHMARK_RESUME_FROM_RUN_ID'):
+                if index == 1 and args.allow_cache_replay and resume_run_id:
                     from sqlalchemy import text as _sql_text
                     async with BENCH_RUN.registry.connect() as _conn:
-                        prev_diag = (await _conn.scalar(_sql_text('SELECT diagnostics_json FROM benchmark_runs WHERE id=:id'), {'id': os.environ['SAG_BENCHMARK_RESUME_FROM_RUN_ID']})) or {}
-                if q.id in prev_diag and not prev_diag[q.id].get('error') and q.id not in rerun_qids:
+                        prev_diag = (await _conn.scalar(_sql_text('SELECT diagnostics_json FROM benchmark_runs WHERE id=:id'), {'id': resume_run_id})) or {}
+                if args.allow_cache_replay and q.id in prev_diag and not prev_diag[q.id].get('error') and q.id not in rerun_qids:
                     measured = {k: prev_diag[q.id][k] for k in ('response', 'retrieval_latency_ms', 'latency_ms', 'first_token_ms', 'error', 'http_client_pid') if k in prev_diag[q.id]}
-                    measured['measurement_mode'] = 'cached_replay'
-                    BENCH_RUN.manifest['cached_reused_count'] += 1
-                    BENCH_RUN.manifest['measurement_mode'] = 'cached_replay'
+                    measured['measurement_mode'] = 'CACHED_REPLAY'
+                    cached_reused_count += 1
                 else:
                     measured = await runtime.ask(q.question)
-                    measured['measurement_mode'] = 'live'
+                    measured['measurement_mode'] = 'LIVE'
+                    live_executed_count += 1
                     validate_latency_row({'question_id': q.id, **measured}, strict=True)
                 result = measured['response'] or {}
                 retrieved = tuple(Citation(source_path=runtime.documents[s['document_id']], span=s['content'][:180])
@@ -300,10 +338,15 @@ async def async_main():
                 )
                 row = compute_row('sag_engine', q, answer)
                 rows.append(row)
-                evidence_and_answer = (result.get('summary') or '') + '\n' + '\n'.join(s.get('content') or '' for s in result.get('sections', []))
-                mand_eval = compute_mandatory_coverage(evidence_and_answer, q.must_include_terms)
+                retrieved_unique = list(dict.fromkeys(c.source_path for c in retrieved))
+                cited_unique = list(dict.fromkeys(c.source_path for c in cited))
+                truth_set = set(q.ground_truth_citations)
+                ir5 = ir_metrics(retrieved_unique, truth_set, 5, flexible_k=False)
+                ir10 = ir_metrics(retrieved_unique, truth_set, 10, flexible_k=False)
+                # Score mandatory coverage strictly on generated answer prose ONLY (D-05)
+                mand_eval = compute_mandatory_coverage(result.get('summary') or '', q.must_include_terms)
                 cit_eval = evaluate_must_not_cite(
-                    list(dict.fromkeys(c.source_path for c in cited)),
+                    cited_unique,
                     (),
                     answer_status=result.get('answer_status'),
                 )
@@ -311,8 +354,8 @@ async def async_main():
                     'question_id': q.id, 'question': q.question, 'tier': q.tier,
                     'unanswerable': q.unanswerable, 'expected_abstain': q.expected_abstain,
                     'ground_truth_citations': list(q.ground_truth_citations),
-                    'retrieved_unique_docs': list(dict.fromkeys(c.source_path for c in retrieved)),
-                    'cited_unique_docs': list(dict.fromkeys(c.source_path for c in cited)),
+                    'retrieved_unique_docs': retrieved_unique,
+                    'cited_unique_docs': cited_unique,
                     'retrieval_source_recall': row.retrieval_source_recall,
                     'retrieval_source_precision': row.retrieval_source_precision,
                     'answer_citation_recall': row.answer_citation_recall,
@@ -322,6 +365,8 @@ async def async_main():
                     'mandatory_points_coverage': mand_eval['coverage'],
                     'mandatory_coverage_mode': mand_eval['mode'],
                     'must_not_cite_violations': cit_eval['violation_count'],
+                    'ir_at_5': ir5,
+                    'ir_at_10': ir10,
                     'token_usage': q_token_usage,
                     **measured,
                 }
@@ -395,12 +440,23 @@ async def async_main():
                 'grand_total': token_report.get('grand_total'),
                 'report_file': 'token_usage_report.json',
             }
+            BENCH_RUN.manifest['live_executed_count'] = live_executed_count
+            BENCH_RUN.manifest['cached_reused_count'] = cached_reused_count
+            BENCH_RUN.manifest['measurement_mode'] = classify_cache_mode(
+                live_executed_count, cached_reused_count, len(questions)
+            )
             report = merge_and_save_reports(questions, rows, diagnostics)
             sag_m = report.by_system_metric.get('sag_engine', {})
+            ans_diags = [d for d in diagnostics.values() if d.get('ground_truth_citations') and not d.get('unanswerable')]
             BENCH_RUN.manifest['four_axis_scorecard'] = build_four_axis_scorecard(
                 retrieval_metrics={
-                    'recall_at_5': sag_m.get('retrieval_source_recall'),
-                    'precision_at_5': sag_m.get('retrieval_source_precision'),
+                    'granularity': 'document',
+                    'hit_at_5': statistics.fmean(d['ir_at_5']['hit'] for d in ans_diags) if ans_diags else 0.0,
+                    'recall_at_5': statistics.fmean(d['ir_at_5']['recall'] for d in ans_diags) if ans_diags else 0.0,
+                    'precision_at_5': statistics.fmean(d['ir_at_5']['precision'] for d in ans_diags) if ans_diags else 0.0,
+                    'mrr_at_5': statistics.fmean(d['ir_at_5']['mrr'] for d in ans_diags) if ans_diags else 0.0,
+                    'map_at_5': statistics.fmean(d['ir_at_5']['map'] for d in ans_diags) if ans_diags else 0.0,
+                    'ndcg_at_5': statistics.fmean(d['ir_at_5']['ndcg'] for d in ans_diags) if ans_diags else 0.0,
                 },
                 answer_quality=extended,
                 citation_metrics={
@@ -418,6 +474,17 @@ async def async_main():
             _print_token_usage_summary(token_report)
             BENCH_RUN.manifest['pipeline_after_questions'] = await runtime.state()
             BENCH_RUN.manifest['execution_errors'] = sum(bool(d['error']) for d in diagnostics.values())
+            gate_errors = validate_live_benchmark_manifest(
+                BENCH_RUN.manifest,
+                require_live_only=not args.allow_cache_replay,
+                require_acl_deny=bool(deny_acl_cases),
+                require_judge_scored=bool(args.enable_llm_judge),
+                require_clean_corpus=True,
+                require_no_posthoc_filtering=True,
+            )
+            BENCH_RUN.manifest['credibility_gate_errors'] = gate_errors
+            if gate_errors:
+                raise RuntimeError(f"[retrievalci_v0] Credibility gate failure: {'; '.join(gate_errors)}")
             await BENCH_RUN.complete(report.model_dump(mode='json'), diagnostics)
     except BaseException as error:
         await BENCH_RUN.fail(error)

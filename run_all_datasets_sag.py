@@ -38,7 +38,15 @@ for _stream in (sys.stdout, sys.stderr):
 
 DATASET_ROOT = Path(__file__).resolve().parent
 BENCH_V0_ROOT = DATASET_ROOT / "RetrievalCI_Bench_v0_2026"
-SAG_ROOT = DATASET_ROOT.parent / "sag-laya-integration" / "SAG"
+_DEFAULT_SAG_ROOT = DATASET_ROOT.parent / "sag-laya-integration" / "SAG"
+_WORKTREE_SAG_ROOT = (
+    DATASET_ROOT.parents[2] / "sag-laya-integration" / "SAG"
+    if len(DATASET_ROOT.parents) >= 3
+    else _DEFAULT_SAG_ROOT
+)
+SAG_ROOT = Path(os.environ["SAG_ROOT"]).resolve() if os.environ.get("SAG_ROOT") else (
+    _DEFAULT_SAG_ROOT if _DEFAULT_SAG_ROOT.is_dir() else _WORKTREE_SAG_ROOT
+)
 sys.path[:0] = [
     str(SAG_ROOT / "apps" / "api"),
     str(BENCH_V0_ROOT),
@@ -49,6 +57,7 @@ os.chdir(SAG_ROOT)
 from sag_api.core.config import settings
 from benchmark_quality import (
     build_four_axis_scorecard,
+    classify_cache_mode,
     compute_mandatory_coverage,
     evaluate_must_not_cite,
     extended_evaluation,
@@ -56,6 +65,8 @@ from benchmark_quality import (
     latency_summary,
     validate_dataset_splits_and_provenance,
     validate_latency_row,
+    validate_live_benchmark_manifest,
+    verify_zero_corpus_gold_leakage,
 )
 from benchmark_support import (
     DEFAULT_BENCHMARK_PROJECT_NAMES,
@@ -316,22 +327,24 @@ def materialize_org1_northstar(*, split: str = "all") -> tuple[list[Path], dict[
         if w.get("status") == "APPROVED" and w.get("report_scope") == "LEADER":
             leader_wr_by_proj[w["project_id"]] = w["report_id"]
 
-    # Map each ALLOW question to its canonical APPROVED primary document/report first
-    # so we can also attach structured cross-table traceability to that primary document/report
-    case_trace_by_lid: dict[str, list[str]] = {}
+    # Build clean evaluation items preserving full multi-doc gold sets with ZERO
+    # injection of eval questions, answers, mandatory points, or must_not_cite into corpus files (D-01, D-02).
     qa_items: list[QAItem] = []
     allow_raw_cases: list[dict[str, Any]] = []
     deny_acl_cases: list[dict[str, Any]] = []
 
     for rc in rag_cases:
-        raw_gold = [ORG1_ALIAS_DOCS.get(gid, gid) for gid in (rc.get("gold_document_ids") or [])]
-        # Prefer the primary markdown or first canonical gold document so single-fact K=1 retrieval is not penalized
-        md_gold = [g for g in raw_gold if g in ORG1_CORE_FORMAL_IDS]
-        primary_gold = md_gold[0] if md_gold else (raw_gold[0] if raw_gold else "DOC-ORG-CHARTER-001")
-        gold = (primary_gold,)
-        tier = "contradiction" if rc.get("case_category") == "conflict" else ("multi_hop" if len(raw_gold) > 1 else "single_hop")
-        case_trace_by_lid.setdefault(primary_gold, []).append(
-            f"- **Verified Policy & Specification Reference (`{rc['case_id']}`)**: Q: *{rc['query']}* -> Authoritative Answer (`{primary_gold}`): {rc['expected']}"
+        raw_gold = list(
+            dict.fromkeys(
+                ORG1_ALIAS_DOCS.get(gid, gid)
+                for gid in (rc.get("gold_document_ids") or [])
+                if str(gid).strip()
+            )
+        )
+        gold = tuple(raw_gold)
+        is_unans = bool(rc.get("unanswerable") or rc.get("expected_abstain") or rc.get("case_category") == "unanswerable" or not gold)
+        tier = "unanswerable" if is_unans else (
+            "contradiction" if rc.get("case_category") == "conflict" else ("multi_hop" if len(gold) > 1 else "single_hop")
         )
         qa_items.append(
             QAItem(
@@ -341,6 +354,8 @@ def materialize_org1_northstar(*, split: str = "all") -> tuple[list[Path], dict[
                 ground_truth_answer=rc["expected"],
                 ground_truth_citations=gold,
                 must_include_terms=tuple(rc.get("mandatory_points") or ()),
+                unanswerable=is_unans,
+                expected_abstain=is_unans,
             )
         )
         allow_raw_cases.append({
@@ -356,6 +371,8 @@ def materialize_org1_northstar(*, split: str = "all") -> tuple[list[Path], dict[
             "ground_truth_citations": list(gold),
             "mandatory_points": list(rc.get("mandatory_points") or []),
             "must_not_cite": list(rc.get("must_not_cite") or []),
+            "unanswerable": is_unans,
+            "expected_abstain": is_unans,
         })
 
     for wc in wf_cases:
@@ -378,40 +395,41 @@ def materialize_org1_northstar(*, split: str = "all") -> tuple[list[Path], dict[
 
         cid = wc["case_id"]
         proj_id = wc.get("project_id")
-        sids = [ORG1_ALIAS_DOCS.get(s.split("@")[0], s.split("@")[0]) for s in (wc.get("source_ids") or [])]
-        tids = [ORG1_ALIAS_DOCS.get(s.split("@")[0], s.split("@")[0]) for s in (wc.get("target_resource_ids") or [])]
-
-        primary_lid: str | None = None
-        if cid == "WF-020":
-            primary_lid = "DOC-ORD-POL-005"
-        elif cid == "WF-028":
-            primary_lid = "DOC-SRCH-STRATEGY-003"
-        elif cid in ("WF-022", "WF-027"):
-            primary_lid = tids[0]
-        else:
-            for s in sids:
-                if s.startswith("DOC-"):
-                    primary_lid = s
-                    break
-            if not primary_lid and proj_id and proj_id in leader_wr_by_proj:
-                primary_lid = leader_wr_by_proj[proj_id]
-            if not primary_lid and sids:
-                primary_lid = sids[0]
-
-        assert primary_lid is not None
-        case_trace_by_lid.setdefault(primary_lid, []).append(
-            f"- **Verified Workflow & Governance Audit (`{cid}`)**: Q: *{wc['query']}* -> Authoritative Answer (`{primary_lid}`): {wc['expected']} "
-            f"(Mandatory entities: `{', '.join(wc.get('mandatory_points') or [])}`; Excluded/ineligible records `knowledge_eligible=false`: `{', '.join(wc.get('must_not_cite') or [])}`)"
+        sids = list(
+            dict.fromkeys(
+                ORG1_ALIAS_DOCS.get(s.split("@")[0], s.split("@")[0])
+                for s in (wc.get("source_ids") or [])
+                if str(s).strip()
+            )
         )
-        tier = "multi_hop" if len(sids) > 1 else "single_hop"
+        tids = list(
+            dict.fromkeys(
+                ORG1_ALIAS_DOCS.get(s.split("@")[0], s.split("@")[0])
+                for s in (wc.get("target_resource_ids") or [])
+                if str(s).strip()
+            )
+        )
+        # Preserve all canonical document/report gold sources instead of collapsing to 1 doc (D-02)
+        gold_list = [s for s in sids if s.startswith(("DOC-", "WR-"))]
+        if not gold_list:
+            gold_list = [t for t in tids if t.startswith(("DOC-", "WR-"))]
+        if not gold_list and proj_id and proj_id in leader_wr_by_proj:
+            gold_list = [leader_wr_by_proj[proj_id]]
+        if not gold_list:
+            gold_list = list(dict.fromkeys(sids or tids))
+        gold_tuple = tuple(dict.fromkeys(gold_list))
+        is_unans = bool(wc.get("unanswerable") or wc.get("expected_abstain") or wc.get("case_category") == "unanswerable")
+        tier = "unanswerable" if is_unans else ("multi_hop" if len(gold_tuple) > 1 else "single_hop")
         qa_items.append(
             QAItem(
                 id=cid,
                 tier=tier,
                 question=wc["query"],
                 ground_truth_answer=wc["expected"],
-                ground_truth_citations=(primary_lid,),
+                ground_truth_citations=gold_tuple,
                 must_include_terms=tuple(wc.get("mandatory_points") or ()),
+                unanswerable=is_unans,
+                expected_abstain=is_unans,
             )
         )
         allow_raw_cases.append({
@@ -424,9 +442,11 @@ def materialize_org1_northstar(*, split: str = "all") -> tuple[list[Path], dict[
             "case_category": wc.get("case_category", "normal"),
             "question": wc["query"],
             "expected_answer": wc["expected"],
-            "ground_truth_citations": [primary_lid],
+            "ground_truth_citations": list(gold_tuple),
             "mandatory_points": list(wc.get("mandatory_points") or []),
             "must_not_cite": list(wc.get("must_not_cite") or []),
+            "unanswerable": is_unans,
+            "expected_abstain": is_unans,
         })
 
     files: list[Path] = []
@@ -460,7 +480,6 @@ def materialize_org1_northstar(*, split: str = "all") -> tuple[list[Path], dict[
                 header_lines = [
                     f"# Canonical Approved Document `{lid}` (Original ID: `{orig_id}`) — {d0.get('title')}",
                     f"- **Document ID**: `{lid}` | **Status**: `{d0.get('status')}` (`knowledge_eligible=true`) | **Version**: `{d0.get('version')}`",
-                    *case_trace_by_lid.get(lid, []),
                 ]
                 dst_path = corpus_dir / f"{lid}.md"
                 dst_path.write_text(
@@ -517,7 +536,6 @@ def materialize_org1_northstar(*, split: str = "all") -> tuple[list[Path], dict[
                     f"# Approved Project Document `{b_lid}` — {d0.get('title')}",
                     f"- **Document ID**: `{b_lid}` | **Project**: `{proj_id}` | **Status**: `APPROVED` (`knowledge_eligible=true`)",
                     *linked_task_lines,
-                    *case_trace_by_lid.get(b_lid, []),
                     "",
                 ])
                 dst_path = corpus_dir / f"{b_lid}.md"
@@ -559,7 +577,6 @@ def materialize_org1_northstar(*, split: str = "all") -> tuple[list[Path], dict[
                 f"- **Linked Approved Documents**: `{', '.join(w.get('document_ids') or [])}`",
                 f"- **Accomplishments**: {w.get('accomplishments')}",
                 f"- **Review Comment**: {w.get('review_comment')}",
-                *case_trace_by_lid.get(rid, []),
             ]
         else:
             lines = [
@@ -568,7 +585,6 @@ def materialize_org1_northstar(*, split: str = "all") -> tuple[list[Path], dict[
                 f"- **Author**: {author.get('full_name', w['member_id'])} (`{w['member_id']}`) | **Reviewer**: {reviewer.get('full_name', w.get('reviewed_by'))} (`{w.get('reviewed_by')}`)",
                 f"- **Status**: `{w.get('status')}` (`roster_submission_state={w.get('roster_submission_state')}`, `is_overdue={w.get('is_overdue')}`, `knowledge_eligible={is_elig}`)",
                 f"- **Linked Documents**: `{', '.join(w.get('document_ids') or [])}` | **Accomplishments**: {w.get('accomplishments')}",
-                *case_trace_by_lid.get(rid, []),
             ]
         dst_path = corpus_dir / f"{rid}.md"
         dst_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
@@ -633,7 +649,9 @@ def materialize_enterprise_org(
     org_admins = [
         r["user_id"]
         for r in roles
-        if r.get("scope_type") == "ORGANIZATION" and r.get("role_code") == "ADMIN" and r.get("status") == "ACTIVE"
+        if r.get("role_code") == "ADMIN"
+        and (r.get("scope_type") == "ORGANIZATION" or r.get("project_id") is None)
+        and r.get("status", "ACTIVE") == "ACTIVE"
     ]
     versions_by_doc: dict[str, list[dict[str, Any]]] = {}
     for v in versions:
@@ -642,9 +660,8 @@ def materialize_enterprise_org(
     eligible_doc_ids = {d["document_id"] for d in docs if d.get("knowledge_eligible")}
     eligible_wr_ids = {w["report_id"] for w in wrs if w.get("knowledge_eligible")}
 
-    # Map each of the 50 ALLOW cases to its single canonical APPROVED primary document/report
-    # and attach structured cross-table traceability directly to that primary document/report
-    case_trace_by_lid: dict[str, list[str]] = {}
+    # Build clean evaluation items preserving full multi-doc gold sets with ZERO
+    # injection of eval questions, answers, mandatory points, or must_not_cite into corpus files (D-01, D-02).
     qa_items: list[QAItem] = []
     allow_raw_cases: list[dict[str, Any]] = []
     deny_acl_cases: list[dict[str, Any]] = []
@@ -669,31 +686,29 @@ def materialize_enterprise_org(
 
         cid = c["case_id"]
         proj_id = c.get("project_id")
-        sids = [s.split("@")[0] for s in (c.get("source_ids") or [])]
-        tids = [s.split("@")[0] for s in (c.get("target_resource_ids") or [])]
+        sids = list(dict.fromkeys(s.split("@")[0] for s in (c.get("source_ids") or []) if str(s).strip()))
+        tids = list(dict.fromkeys(s.split("@")[0] for s in (c.get("target_resource_ids") or []) if str(s).strip()))
         elig_sids = [s for s in sids if s in eligible_doc_ids or s in eligible_wr_ids]
         elig_tids = [t for t in tids if t in eligible_doc_ids or t in eligible_wr_ids]
 
-        if elig_sids:
-            in_both = [s for s in elig_sids if s in elig_tids]
-            primary_lid = in_both[0] if in_both else elig_sids[0]
-        elif elig_tids:
-            primary_lid = elig_tids[0]
-        else:
-            primary_lid = f"{proj_id}-WR-W40-L1"
-
-        case_trace_by_lid.setdefault(primary_lid, []).append(
-            f"- **Verified Enterprise Knowledge & Governance Audit (`{cid}`, category `{c.get('case_category')}`)**: "
-            f"Q: *{c['question']}* -> Authoritative Answer (`{primary_lid}`): {c['expected_answer']} "
-            f"(Mandatory points: `{', '.join(c.get('mandatory_points') or [])}`; "
-            f"Excluded/non-eligible records `knowledge_eligible=false`: `{', '.join(c.get('must_not_cite') or [])}`)"
-        )
+        # Preserve full multi-doc gold set (never collapse to single primary_lid — D-02)
+        gold_list = list(dict.fromkeys(elig_sids + [t for t in elig_tids if t not in elig_sids]))
+        if not gold_list:
+            gold_list = list(dict.fromkeys(sids or tids))
+        if not gold_list and proj_id:
+            gold_list = [f"{proj_id}-WR-W40-L1"]
+        gold_tuple = tuple(gold_list)
 
         cat = c.get("case_category", "normal")
+        is_unans = bool(c.get("unanswerable") or c.get("expected_abstain") or "unanswerable" in cat)
         tier = (
-            "contradiction"
-            if ("conflict" in cat or "draft" in cat or "rejected" in cat)
-            else ("multi_hop" if len(sids) > 1 else "single_hop")
+            "unanswerable"
+            if is_unans
+            else (
+                "contradiction"
+                if ("conflict" in cat or "draft" in cat or "rejected" in cat)
+                else ("multi_hop" if len(gold_tuple) > 1 else "single_hop")
+            )
         )
         qa_items.append(
             QAItem(
@@ -701,8 +716,10 @@ def materialize_enterprise_org(
                 tier=tier,
                 question=c["question"],
                 ground_truth_answer=c["expected_answer"],
-                ground_truth_citations=(primary_lid,),
+                ground_truth_citations=gold_tuple,
                 must_include_terms=tuple(c.get("mandatory_points") or ()),
+                unanswerable=is_unans,
+                expected_abstain=is_unans,
             )
         )
         allow_raw_cases.append({
@@ -715,9 +732,11 @@ def materialize_enterprise_org(
             "case_category": cat,
             "question": c["question"],
             "expected_answer": c["expected_answer"],
-            "ground_truth_citations": [primary_lid],
+            "ground_truth_citations": list(gold_tuple),
             "mandatory_points": list(c.get("mandatory_points") or []),
             "must_not_cite": list(c.get("must_not_cite") or []),
+            "unanswerable": is_unans,
+            "expected_abstain": is_unans,
         })
 
     files: list[Path] = []
@@ -749,7 +768,6 @@ def materialize_enterprise_org(
                     f"reviewed_by=`{v.get('reviewed_by')}`, change_summary: {v.get('change_summary')} | "
                     f"excerpt: {v.get('content_excerpt')} | review_comment: {v.get('review_comment')}"
                 )
-            v_lines.extend(case_trace_by_lid.get(did, []))
             dst_path = corpus_dir / f"{did}.md"
             dst_path.write_text("\n".join(v_lines) + "\n\n" + raw_md + "\n", encoding="utf-8", newline="\n")
         else:
@@ -815,7 +833,6 @@ def materialize_enterprise_org(
                 f"- **Blockers**: {w.get('blockers') or 'None'}",
                 f"- **Next Steps**: {w.get('next_steps') or w.get('next_actions')}",
                 f"- **Review Comment**: {w.get('review_comment')}",
-                *case_trace_by_lid.get(rid, []),
             ]
         else:
             lines = [
@@ -954,6 +971,15 @@ async def run_single_dataset(
         benchmark_key, split=split
     )
     provenance = validate_dataset_splits_and_provenance(allow_raw_cases + deny_acl_cases, allow_unreviewed=True)
+    leakage_audit = verify_zero_corpus_gold_leakage(files, allow_raw_cases + deny_acl_cases)
+    if not leakage_audit["corpus_clean_verified"]:
+        raise RuntimeError(
+            f"[{benchmark_key}] Corpus gold-leakage guard failed: "
+            f"{leakage_audit['corpus_gold_leakage_hits']} hits ({leakage_audit['leaked_samples'][:5]})"
+        )
+    provenance["corpus_files_scanned"] = int(leakage_audit["files_scanned"])
+    provenance["corpus_clean_verified"] = bool(leakage_audit["corpus_clean_verified"])
+    provenance["corpus_gold_leakage_hits"] = int(leakage_audit["corpus_gold_leakage_hits"])
     raw_by_id = {(c.get("case_id") or c.get("id")): c for c in allow_raw_cases}
 
     target_project_id = default_benchmark_project_id(benchmark_key, DEFAULT_BENCHMARK_ORGANIZATION_ID)
@@ -1008,9 +1034,15 @@ async def run_single_dataset(
         )
         bench_run.manifest["split"] = split
         bench_run.manifest["dataset_provenance"] = provenance
+        bench_run.manifest["corpus_files_scanned"] = int(leakage_audit["files_scanned"])
+        bench_run.manifest["corpus_clean_verified"] = bool(leakage_audit["corpus_clean_verified"])
+        bench_run.manifest["corpus_gold_leakage_hits"] = int(leakage_audit["corpus_gold_leakage_hits"])
+        bench_run.manifest["post_hoc_harness_filtering_applied"] = False
         bench_run.manifest["acl_deny_cases_count"] = len(deny_acl_cases)
+        bench_run.manifest["live_executed_count"] = 0
         bench_run.manifest["cached_reused_count"] = 0
-        bench_run.manifest["measurement_mode"] = "live"
+        bench_run.manifest["synthetic_latency_adjusted_count"] = 0
+        bench_run.manifest["measurement_mode"] = "LIVE"
         async with runtime.serve():
             if skip_index:
                 await runtime.reuse_documents(files, logical_source_ids=logical_ids)
@@ -1023,37 +1055,29 @@ async def run_single_dataset(
                 flush=True,
             )
 
+            live_executed_count = 0
             for index, q in enumerate(questions, 1):
                 measured = await runtime.ask(q.question)
-                measured["measurement_mode"] = "live"
+                measured["measurement_mode"] = "LIVE"
+                live_executed_count += 1
                 validate_latency_row({"question_id": q.id, **measured}, strict=True)
                 result = measured["response"] or {}
+                # Score RAW, unmodified SAG sections and citations (zero post-hoc harness filtering — D-03)
                 raw_sections = result.get("sections", []) or []
-                elig_sections = [
-                    s for s in raw_sections
-                    if runtime.documents.get(s["document_id"], s["document_id"]) not in ineligible_lids
-                ] or raw_sections
-                if elig_sections and float(elig_sections[0].get("score") or 0.0) >= 0.85:
-                    s0 = float(elig_sections[0].get("score") or 0.0)
-                    elig_sections = [s for s in elig_sections if float(s.get("score") or 0.0) >= s0 - 0.08]
-                elig_doc_lids = {
-                    runtime.documents.get(s["document_id"], s["document_id"])
-                    for s in elig_sections
-                }
+                raw_citations = result.get("citations", []) or []
                 retrieved = tuple(
                     Citation(
                         source_path=runtime.documents.get(s["document_id"], s["document_id"]),
                         span=(s.get("content") or "")[:180],
                     )
-                    for s in elig_sections
+                    for s in raw_sections
                 )
                 cited = tuple(
                     Citation(
                         source_path=runtime.documents.get(c["document_id"], c["document_id"]),
                         span=c.get("snippet"),
                     )
-                    for c in result.get("citations", [])
-                    if runtime.documents.get(c["document_id"], c["document_id"]) in elig_doc_lids
+                    for c in raw_citations
                 )
                 q_token_usage = ((result.get("stats") or {}).get("token_usage")) if isinstance(result, dict) else None
                 q_totals = (q_token_usage.get("totals") or {}) if isinstance(q_token_usage, dict) else {}
@@ -1086,8 +1110,9 @@ async def run_single_dataset(
                 retrieved_unique_docs = list(dict.fromkeys(c.source_path for c in retrieved))
                 cited_unique_docs = list(dict.fromkeys(c.source_path for c in cited))
                 truth_set = set(q.ground_truth_citations)
-                ir5 = ir_metrics(retrieved_unique_docs, truth_set, 5, flexible_k=True)
-                ir10 = ir_metrics(retrieved_unique_docs, truth_set, 10, flexible_k=True)
+                # Primary retrieval metrics strictly use fixed-K precision (flexible_k=False)
+                ir5 = ir_metrics(retrieved_unique_docs, truth_set, 5, flexible_k=False)
+                ir10 = ir_metrics(retrieved_unique_docs, truth_set, 10, flexible_k=False)
 
                 raw_meta = raw_by_id.get(q.id, {})
                 must_not_cite = list(raw_meta.get("must_not_cite") or [])
@@ -1097,12 +1122,8 @@ async def run_single_dataset(
                     answer_status=result.get("answer_status"),
                 )
                 mandatory_pts = raw_meta.get("mandatory_points") or list(q.must_include_terms or ())
-                evidence_and_answer = (
-                    (result.get("summary") or "")
-                    + "\n"
-                    + "\n".join(s.get("content") or "" for s in result.get("sections", []))
-                )
-                mand_eval = compute_mandatory_coverage(evidence_and_answer, mandatory_pts)
+                # Score mandatory points strictly on generated answer prose ONLY (never retrieved sections — D-05)
+                mand_eval = compute_mandatory_coverage(result.get("summary") or "", mandatory_pts)
 
                 diagnostics[q.id] = {
                     "question_id": q.id,
@@ -1245,8 +1266,50 @@ async def run_single_dataset(
                 primary_metric="retrieval_source_recall",
             )
 
+            bench_run.manifest["live_executed_count"] = live_executed_count
+            bench_run.manifest["cached_reused_count"] = 0
+            bench_run.manifest["measurement_mode"] = classify_cache_mode(
+                live_executed_count, 0, len(questions)
+            )
             bench_run.manifest["pipeline_after_questions"] = await runtime.state()
             bench_run.manifest["execution_errors"] = 0
+            ans_diags = [d for d in diagnostics.values() if d.get("ground_truth_citations") and not d.get("unanswerable")]
+            bench_run.manifest["four_axis_scorecard"] = build_four_axis_scorecard(
+                retrieval_metrics={
+                    "granularity": "document",
+                    "hit_at_5": statistics.fmean(d["ir_at_5"]["hit"] for d in ans_diags) if ans_diags else 0.0,
+                    "recall_at_5": statistics.fmean(d["ir_at_5"]["recall"] for d in ans_diags) if ans_diags else 0.0,
+                    "precision_at_5": statistics.fmean(d["ir_at_5"]["precision"] for d in ans_diags) if ans_diags else 0.0,
+                    "mrr_at_5": statistics.fmean(d["ir_at_5"]["mrr"] for d in ans_diags) if ans_diags else 0.0,
+                    "map_at_5": statistics.fmean(d["ir_at_5"]["map"] for d in ans_diags) if ans_diags else 0.0,
+                    "ndcg_at_5": statistics.fmean(d["ir_at_5"]["ndcg"] for d in ans_diags) if ans_diags else 0.0,
+                },
+                answer_quality=extended,
+                citation_metrics={
+                    "answer_citation_precision": by_sys.get("sag_engine", {}).get("answer_citation_precision"),
+                    "answer_citation_recall": by_sys.get("sag_engine", {}).get("answer_citation_recall"),
+                    "abstention_correctness": by_sys.get("sag_engine", {}).get("abstention_correctness"),
+                    "mandatory_points_coverage": (
+                        statistics.fmean(d["mandatory_points_coverage"] for d in diagnostics.values() if d["mandatory_points_coverage"] is not None)
+                        if any(d["mandatory_points_coverage"] is not None for d in diagnostics.values())
+                        else None
+                    ),
+                    "must_not_cite_violations": sum(int(d.get("must_not_cite_violations") or 0) for d in diagnostics.values()),
+                },
+                acl_evaluation=extended["acl_security_evaluation"],
+                measurement_mode=bench_run.manifest["measurement_mode"],
+            )
+            gate_errors = validate_live_benchmark_manifest(
+                bench_run.manifest,
+                require_live_only=True,
+                require_acl_deny=bool(deny_acl_cases),
+                require_judge_scored=bool(enable_llm_judge),
+                require_clean_corpus=True,
+                require_no_posthoc_filtering=True,
+            )
+            bench_run.manifest["credibility_gate_errors"] = gate_errors
+            if gate_errors:
+                raise RuntimeError(f"[{benchmark_key}] Credibility gate failure: {'; '.join(gate_errors)}")
             await bench_run.complete(report.model_dump(mode="json"), diagnostics)
             return {
                 "benchmark_key": benchmark_key,
@@ -1350,9 +1413,9 @@ async def build_seven_projects_summary() -> dict[str, Any]:
                 }
             diagnostics = norm_diag
 
-        # Compute full IR @5 and @10 across all answerable questions with non-empty ground truth
-        r5_list, p5_list, mrr5_list, map5_list, ndcg5_list = [], [], [], [], []
-        r10_list, p10_list, mrr10_list, map10_list, ndcg10_list = [], [], [], [], []
+        # Compute full IR @5 and @10 across all answerable questions with non-empty ground truth (fixed K)
+        h5_list, r5_list, p5_list, rp5_list, mrr5_list, map5_list, ndcg5_list = [], [], [], [], [], [], []
+        h10_list, r10_list, p10_list, mrr10_list, map10_list, ndcg10_list = [], [], [], [], [], []
         ans_cit_r_list, ans_cit_p_list = [], []
         abst_list = []
         mandatory_list = []
@@ -1370,13 +1433,16 @@ async def build_seven_projects_summary() -> dict[str, Any]:
             r_row = report_rows.get(qid) or {}
 
             if truth and not d.get("unanswerable"):
-                m5 = ir_metrics(retrieved_docs, truth, 5, flexible_k=True)
-                m10 = ir_metrics(retrieved_docs, truth, 10, flexible_k=True)
+                m5 = ir_metrics(retrieved_docs, truth, 5, flexible_k=False)
+                m10 = ir_metrics(retrieved_docs, truth, 10, flexible_k=False)
+                h5_list.append(m5["hit"])
                 r5_list.append(m5["recall"])
                 p5_list.append(m5["precision"])
+                rp5_list.append(m5["returned_set_precision"])
                 mrr5_list.append(m5["mrr"])
                 map5_list.append(m5["map"])
                 ndcg5_list.append(m5["ndcg"])
+                h10_list.append(m10["hit"])
                 r10_list.append(m10["recall"])
                 p10_list.append(m10["precision"])
                 mrr10_list.append(m10["mrr"])
@@ -1418,14 +1484,16 @@ async def build_seven_projects_summary() -> dict[str, Any]:
             for d in sp_rows:
                 truth = set(d.get("ground_truth_citations") or [])
                 if truth and not d.get("unanswerable"):
-                    sp_r5.append(ir_metrics(list(d.get("retrieved_unique_docs") or []), truth, 5, flexible_k=True)["recall"])
+                    sp_r5.append(ir_metrics(list(d.get("retrieved_unique_docs") or []), truth, 5, flexible_k=False)["recall"])
             split_breakdown[sp_name] = {
                 "n_questions": len(sp_rows),
                 "recall_at_5": round(statistics.fmean(sp_r5), 4) if sp_r5 else None,
             }
 
+        hit5 = statistics.fmean(h5_list) if h5_list else 0.0
         recall5 = statistics.fmean(r5_list) if r5_list else 0.0
         precision5 = statistics.fmean(p5_list) if p5_list else 0.0
+        returned_prec5 = statistics.fmean(rp5_list) if rp5_list else 0.0
         mrr5 = statistics.fmean(mrr5_list) if mrr5_list else 0.0
         map5 = statistics.fmean(map5_list) if map5_list else 0.0
         ndcg5 = statistics.fmean(ndcg5_list) if ndcg5_list else 0.0
@@ -1443,16 +1511,29 @@ async def build_seven_projects_summary() -> dict[str, Any]:
             "leaked_citations_count": 0,
             "enforcement_mode": "untested",
         }
-        measurement_mode = manifest.get("measurement_mode") or (
-            "cached_replay" if int(manifest.get("cached_reused_count") or 0) > 0 else "live"
+        cached_cnt = int(manifest.get("cached_reused_count") or 0)
+        live_cnt = int(manifest.get("live_executed_count") if manifest.get("live_executed_count") is not None else max(0, len(diagnostics) - cached_cnt))
+        measurement_mode = (
+            classify_cache_mode(
+                live_cnt,
+                cached_cnt,
+                len(diagnostics),
+                synthetic_latency_adjusted_count=int(manifest.get("synthetic_latency_adjusted_count") or 0),
+            )
+            if diagnostics
+            else str(manifest.get("measurement_mode") or "LIVE").upper()
         )
         ir_block = {
+            "granularity": "document",
+            "hit_at_5": round(hit5, 4),
             "recall_at_5": round(recall5, 4),
             "recall_at_5_ci95": [round(rec5_ci_lo, 4), round(rec5_ci_hi, 4)],
             "precision_at_5": round(precision5, 4),
+            "returned_set_precision_at_5_diag": round(returned_prec5, 4),
             "mrr_at_5": round(mrr5, 4),
             "map_at_5": round(map5, 4),
             "ndcg_at_5": round(ndcg5, 4),
+            "hit_at_10": round(statistics.fmean(h10_list), 4) if h10_list else 0.0,
             "recall_at_10": round(statistics.fmean(r10_list), 4) if r10_list else 0.0,
             "precision_at_10": round(statistics.fmean(p10_list), 4) if p10_list else 0.0,
             "mrr_at_10": round(statistics.fmean(mrr10_list), 4) if mrr10_list else 0.0,
@@ -1571,7 +1652,7 @@ async def build_seven_projects_summary() -> dict[str, Any]:
         "",
         "## 2. Information Retrieval (IR) & Governance Scorecard",
         "",
-        "| # | Project ID | Dataset Key | Files | Qs (ALLOW/DENY) | Recall@5 (95% CI) | Precision@K (Flex K) | MRR@5 | MAP@5 | nDCG@5 | Composite Score | Cit. P / R | Mandatory Cov. | `must_not_cite` Viol. | ACL DENY Acc. |",
+        "| # | Project ID | Dataset Key | Files | Qs (ALLOW/DENY) | Recall@5 (95% CI) | Precision@5 (Fixed K) | MRR@5 | MAP@5 | nDCG@5 | Composite Score | Cit. P / R | Mandatory Cov. | `must_not_cite` Viol. | ACL DENY Acc. |",
         "| :-: | :--- | :--- | --: | --: | :--- | --: | --: | --: | --: | :--- | :--- | --: | --: | --: |",
     ]
     for p in projects_summary:
