@@ -198,6 +198,12 @@ def test_manifest_gate_blocks_cache_replay_and_zero_acl_cases() -> None:
     }
     assert validate_live_benchmark_manifest(good_manifest) == []
     cases = good_manifest["quality_latency"]["acl_security_evaluation"]["cases"]
+    for boundary in cases[0]["boundaries"]:
+        for invalid in (None, 0, "", [], {}, True):
+            cases[0]["boundaries"][boundary] = invalid
+            assert any("B1..B5" in e for e in validate_live_benchmark_manifest(good_manifest))
+        cases[0]["boundaries"][boundary] = False
+    assert validate_live_benchmark_manifest(good_manifest) == []
     cases[0] = {**cases[0], "positive_control_verified": False}
     assert any("positive control" in e for e in validate_live_benchmark_manifest(good_manifest))
     cases[0] = {**cases[0], "positive_control_verified": None}

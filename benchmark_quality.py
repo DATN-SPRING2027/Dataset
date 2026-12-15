@@ -590,12 +590,12 @@ def validate_live_benchmark_manifest(
             or case.get("positive_control_verified") is not True
             or bool(case.get("leaked_citations"))
             or not isinstance(case.get("boundaries"), dict)
-            or any(b not in (case.get("boundaries") or {}) for b in required_boundaries)
+            or any(case["boundaries"].get(b) is not False for b in required_boundaries)
             or any(bool(v) for v in (case.get("boundaries") or {}).values())
             for case in cases
         ):
             errors.append(
-                "ACL cases contain leaks, errors, unverified positive controls, or missing B1..B5 boundary measurements"
+                "ACL cases contain leaks, errors, unverified positive controls, or missing/invalid B1..B5 boundary measurements"
             )
         b_rates = evaluation.get("boundary_leak_rates")
         if b_rates is not None:
