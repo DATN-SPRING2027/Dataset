@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0.0",
+  "note": "Isolated-env BE/SAG API routes synchronized with SHARED_AI_CONTRACT_V1.md (#149), G06 (#158), G12 (#155), G09 (#168/#189), G13 (#169/#188), and G10 (#175).",
+  "beBaseUrl": "http://127.0.0.1:3001/api/v1",
+  "sagBaseUrl": "http://127.0.0.1:8000/api/v1",
+  "feBaseUrl": "http://localhost:3000",
+  "endpoints": {
+    "healthBe": {"method": "GET", "path": "/health", "status": "ACTIVE"},
+    "healthSag": {"method": "GET", "path": "/system/health", "base": "sag", "status": "ACTIVE"},
+    "authLogin": {"method": "POST", "path": "/auth/login", "status": "ACTIVE"},
+    "authSelectOrg": {"method": "POST", "path": "/auth/select-organization", "status": "ACTIVE"},
+    "aiFeatures": {"method": "GET", "path": "/ai-chat/projects/{projectId}/ai-features", "status": "ACTIVE"},
+    "g06Search": {"method": "POST", "path": "/ai-chat/projects/{projectId}/knowledge-search", "status": "ACTIVE"},
+    "g06ResolveSource": {"method": "POST", "path": "/ai-chat/projects/{projectId}/knowledge-search/resolve-source", "status": "ACTIVE"},
+    "g12TaskContext": {"method": "GET", "path": "/ai-chat/projects/{projectId}/tasks/{taskId}/assistant/context", "status": "ACTIVE"},
+    "g12TaskAsk": {"method": "POST", "path": "/ai-chat/projects/{projectId}/tasks/{taskId}/assistant", "status": "ACTIVE"},
+    "g09ListFindings": {"method": "GET", "path": "/projects/{projectId}/knowledge-gaps/findings", "status": "ACTIVE"},
+    "g09RunDetection": {"method": "POST", "path": "/projects/{projectId}/knowledge-gaps/detect", "status": "ACTIVE"},
+    "g09ExplainFinding": {"method": "POST", "path": "/projects/{projectId}/knowledge-gaps/findings/{findingId}/explain", "status": "ACTIVE"},
+    "g09ListRecords": {"method": "GET", "path": "/projects/{projectId}/knowledge-gaps/records", "status": "ACTIVE"},
+    "g13WorkNotePropose": {"method": "POST", "path": "/capture/projects/{projectId}/assistant/work-notes/propose", "status": "ACTIVE"},
+    "g13WorkNoteApply": {"method": "POST", "path": "/capture/projects/{projectId}/assistant/work-notes/proposals/{proposalId}/apply", "status": "ACTIVE"},
+    "g13WorkNoteDiscard": {"method": "POST", "path": "/capture/projects/{projectId}/assistant/work-notes/proposals/{proposalId}/discard", "status": "ACTIVE"},
+    "g13WorkReportPropose": {"method": "POST", "path": "/capture/projects/{projectId}/assistant/work-reports/{reportId}/propose", "status": "ACTIVE"},
+    "g13WorkReportApply": {"method": "POST", "path": "/capture/projects/{projectId}/assistant/work-reports/{reportId}/proposals/{proposalId}/apply", "status": "ACTIVE"},
+    "g13WorkReportDiscard": {"method": "POST", "path": "/capture/projects/{projectId}/assistant/work-reports/{reportId}/proposals/{proposalId}/discard", "status": "ACTIVE"},
+    "g10CopilotWorkspace": {"method": "GET", "path": "/handover/projects/{projectId}/handovers/{handoverId}/copilot", "status": "ACTIVE"},
+    "g10CopilotPlans": {"method": "POST", "path": "/handover/projects/{projectId}/handovers/{handoverId}/copilot/plans", "status": "ACTIVE"},
+    "g10CopilotAsk": {"method": "POST", "path": "/handover/projects/{projectId}/handovers/{handoverId}/copilot/ask", "status": "ACTIVE"}
+  }
+}

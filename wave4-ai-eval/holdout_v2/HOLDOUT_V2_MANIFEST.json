@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0.0",
+  "manifestId": "continuum-w4-ai-eval-holdout-v2-locked",
+  "lockedDate": "2026-12-16",
+  "policy": {
+    "hashNormalization": "CRLF_TO_LF",
+    "tuningForbidden": true,
+    "originalFrozenManifestUnchanged": true,
+    "allGoldLabelsPolicyValid": true
+  },
+  "totals": {
+    "holdoutV2Cases": 30
+  },
+  "files": {
+    "holdout_v2/g06_holdout_v2_cases.json": {
+      "sha256": "ccae641df3c3f3afd5665df3eaf53d17070aa63de3b6b3cb278da81e3278e48a",
+      "bytesLf": 15889,
+      "feature": "G06_KNOWLEDGE_SEARCH",
+      "caseCount": 30,
+      "caseIdsSha256": "8b1d5507b3916204b781bc4d5f8767d236b5ed4654a783769c5fc922a6700db4"
+    }
+  }
+}

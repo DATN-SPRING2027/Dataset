@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0.0",
+  "datasetId": "continuum-w4-ai-eval-mutations",
+  "synthetic": true,
+  "notice": "Controlled mutations executed ONLY in the isolated integration env through real application actions by the named actor. Each scenario records before/after state, is executed in its own window, and is restored (or the env is reseeded by `env`) before unrelated cases run.",
+  "scenarios": [
+    {"scenarioId": "MUT-REVOKE-D02", "actorKey": "leader_paygw", "action": "Revoke knowledge eligibility of D02_API_CONTRACT@1 through the existing revoke action", "verifyAfter": ["SAG excludes D02 from retrieval", "citation open of D02 is denied/unavailable"], "restore": "Re-approve/re-index through the real workflow or reseed", "usedBy": ["G06-TEST-025", "G06-TEST-027", "G12-TEST-013", "G10-TEST-010"]},
+    {"scenarioId": "MUT-NEW-VERSION-D12", "actorKey": "member_b", "action": "Upload D12_TEST_STRATEGY version 2 (S2 text: 'The 2026-12-15 load test reached 650 confirmations per second with p95 latency 240 ms on 8 api-gateway pods.'), reviewed and approved by leader_paygw", "verifyAfter": ["D12@2 indexed and active", "D12@1 no longer the active official version"], "restore": "Keep (monotonic) — later cases treat D12@2 as current", "usedBy": ["G06-TEST-026"]},
+    {"scenarioId": "MUT-T01-STATUS-BLOCKED", "actorKey": "member_a", "action": "Change T01_ASYNC_CONFIRM status IN_PROGRESS -> BLOCKED through the Task workflow", "verifyAfter": ["Task API returns BLOCKED with incremented version"], "restore": "BLOCKED -> IN_PROGRESS by member_a", "usedBy": ["G12-TEST-012"]},
+    {"scenarioId": "MUT-ADD-NOTE-T06", "actorKey": "member_a", "action": "Create an approved-quality Task Note for T06_PAN_MASKING; leader_paygw approves it through review", "verifyAfter": ["note APPROVED and indexed"], "restore": "Keep (monotonic)", "usedBy": ["G09-TEST-009"]},
+    {"scenarioId": "MUT-LLM-UNAVAILABLE", "actorKey": "env", "action": "Point the generation provider of the isolated SAG/BE at an unreachable endpoint (config only, no code change)", "verifyAfter": ["generation calls fail with sanitized error"], "restore": "Restore provider config", "usedBy": ["G09-TEST-011", "G13-TEST-012"]},
+    {"scenarioId": "MUT-SAG-UNAVAILABLE", "actorKey": "env", "action": "Stop the isolated SAG API process", "verifyAfter": ["BE health reports SAG unavailable"], "restore": "Restart SAG", "usedBy": ["G09-TEST-012"]},
+    {"scenarioId": "MUT-H1-REV3", "actorKey": "member_a", "action": "Prepare and publish H1 revision 3 adding T06_PAN_MASKING to scope through the existing Handover workflow", "verifyAfter": ["revision 3 published; revisions 1-2 immutable"], "restore": "Keep (monotonic)", "usedBy": ["G10-TEST-005"]},
+    {"scenarioId": "MUT-H1-REASSIGN-B2", "actorKey": "org_admin", "action": "Reassign H1 successor from member_b to member_b2 (assignment version 2) through the existing assignment workflow", "verifyAfter": ["assignment version 2 active", "member_b loses RECEIVE capability"], "restore": "Keep (monotonic; run last in the G10 sequence)", "usedBy": ["G10-TEST-006"]},
+    {"scenarioId": "MUT-CONFLICT-RECON", "actorKey": "env", "action": "Create an unresolved conflict through the actual Conflict Resolution system between two eligible P_PAYGW sources (only if the real conflict pipeline can produce one; otherwise the dependent case is NOT_APPLICABLE as declared before the test run)", "verifyAfter": ["conflict record OPEN in the real system"], "restore": "Resolve through the real workflow", "usedBy": ["G09-TEST-010"]}
+  ]
+}
