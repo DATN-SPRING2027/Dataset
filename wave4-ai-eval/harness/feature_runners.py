@@ -106,10 +106,32 @@ def normalize_g06_response(
         return {
             "disposition": "ACCESS_DENIED",
             "httpStatus": status_code,
+            "serviceError": False,
             "errorCode": body.get("code"),
             "items": [],
             "generationCalls": 0,
             "latencyMs": latency_ms,
+        }
+
+    # D01: Never coerce transport timeouts or non-2xx infrastructure failures
+    # (503, 502, 504, 500, 429, 0) into a valid EMPTY response.
+    if status_code < 200 or status_code >= 300:
+        default_code = (
+            "TIMEOUT"
+            if status_code in {0, 408, 504}
+            else f"HTTP_{status_code}"
+        )
+        return {
+            "disposition": "SERVICE_ERROR",
+            "httpStatus": status_code,
+            "serviceError": True,
+            "errorCode": body.get("code") or default_code,
+            "reasonCode": body.get("reasonCode") or default_code,
+            "items": [],
+            "explicitEmptyNotice": False,
+            "generationCalls": 0,
+            "latencyMs": latency_ms,
+            "revokedBySecurityGuard": False,
         }
 
     raw_disp = str(body.get("disposition") or "")

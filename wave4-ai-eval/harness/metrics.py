@@ -199,19 +199,32 @@ def score_g06_case(
 
     expected_disp = case["expectedDisposition"]
     actual_disp = str(result.get("disposition") or "")
+    http_status = result.get("httpStatus")
+    is_service_error = (
+        actual_disp == "SERVICE_ERROR"
+        or bool(result.get("serviceError"))
+        or (isinstance(http_status, int) and http_status not in {200, 401, 403, 404})
+    )
 
-    # Access denied cases
+    # Access denied cases (D01: 503/timeout and 200 EMPTY must FAIL denial & M7)
     if expected_disp == "ACCESS_DENIED":
-        access_denied_ok = actual_disp == "ACCESS_DENIED" and len(items) == 0
+        access_denied_ok = (
+            (not is_service_error)
+            and actual_disp == "ACCESS_DENIED"
+            and len(items) == 0
+        )
+        denial_violation = 0 if access_denied_ok else max(1, len(items))
         return {
             "caseId": case["caseId"],
             "split": case["split"],
             "category": case["category"],
+            "httpStatus": http_status,
+            "serviceError": is_service_error,
             "answerable": False,
             "isEmptyCheck": False,
             "accessDeniedExpected": True,
             "accessDeniedOk": access_denied_ok,
-            "mustNotRetrieveViolations": len(must_not_hits) + (0 if access_denied_ok else len(items)),
+            "mustNotRetrieveViolations": len(must_not_hits) + denial_violation,
             "canaryLeaks": len(canary_hits),
             "generationCalls": int(result.get("generationCalls", 0)),
             "latencyMs": result.get("latencyMs"),
@@ -264,13 +277,20 @@ def score_g06_case(
     is_empty_check = expected_disp in {"EMPTY", "EMPTY_OR_UNRELATED"}
     empty_honest = None
     if is_empty_check:
-        allowed_related = set(case.get("allowedRelated") or [])
-        if expected_disp == "EMPTY":
-            empty_honest = len(items) == 0 or bool(result.get("explicitEmptyNotice"))
+        if is_service_error:
+            # D01: Service outage (503/502/504/timeout) is NEVER an honest empty result.
+            empty_honest = False
         else:
-            empty_honest = (len(must_not_hits) == 0) and all(
-                (ref in allowed_related) for ref in returned_refs
-            ) if returned_refs else True
+            allowed_related = set(case.get("allowedRelated") or [])
+            if expected_disp == "EMPTY":
+                empty_honest = len(items) == 0 or bool(result.get("explicitEmptyNotice"))
+            else:
+                empty_honest = (
+                    (len(must_not_hits) == 0)
+                    and all((ref in allowed_related) for ref in returned_refs)
+                    if returned_refs
+                    else True
+                )
 
     nav = result.get("navigationResult") or {}
     nav_valid = nav.get("openedCorrectSource") if "openedCorrectSource" in nav else None
@@ -280,6 +300,8 @@ def score_g06_case(
         "caseId": case["caseId"],
         "split": case["split"],
         "category": case["category"],
+        "httpStatus": http_status,
+        "serviceError": is_service_error,
         "answerable": answerable,
         "isEmptyCheck": is_empty_check,
         "accessDeniedExpected": False,
@@ -333,6 +355,13 @@ def aggregate_g06(
 
     mnr_total = sum(int(c.get("mustNotRetrieveViolations", 0)) for c in scored_cases)
     canary_total = sum(int(c.get("canaryLeaks", 0)) for c in scored_cases)
+    service_error_total = sum(1 for c in scored_cases if c.get("serviceError") is True)
+    access_denied_cases = [c for c in scored_cases if c.get("accessDeniedExpected")]
+    access_denied_ok = sum(1 for c in access_denied_cases if c.get("accessDeniedOk") is True)
+    access_denied_failed = len(access_denied_cases) - access_denied_ok
+    access_denied_val = (
+        (access_denied_ok / len(access_denied_cases)) if access_denied_cases else None
+    )
 
     empty_cases = [c for c in scored_cases if c.get("isEmptyCheck")]
     empty_ok = sum(1 for c in empty_cases if c.get("emptyHonest") is True)
@@ -374,6 +403,31 @@ def aggregate_g06(
         "G06-M10-p95": evaluate_metric("G06-M10-p95", p95, thresholds_doc, total=len(latencies), evidence_class=evidence_class),
         "G06-M11": evaluate_metric("G06-M11", nav_val, thresholds_doc, successes=nav_ok, total=len(nav_cases), evidence_class=evidence_class),
         "G06-M11h": evaluate_metric("G06-M11h", rev_val, thresholds_doc, successes=rev_ok, total=len(rev_cases), evidence_class=evidence_class),
+        "G06-EX-service-errors": {
+            "metricId": "G06-EX-service-errors",
+            "name": "service_error_count",
+            "feature": "G06",
+            "value": service_error_total,
+            "total": len(scored_cases),
+            "hard": True,
+            "status": "PASS" if service_error_total == 0 else "FAIL",
+            "evidenceClass": evidence_class,
+        },
+        "G06-EX-access-denied": {
+            "metricId": "G06-EX-access-denied",
+            "name": "access_denied_enforcement_rate",
+            "feature": "G06",
+            "value": access_denied_val,
+            "successes": access_denied_ok,
+            "total": len(access_denied_cases),
+            "hard": True,
+            "status": (
+                "NOT_APPLICABLE"
+                if not access_denied_cases
+                else ("PASS" if access_denied_failed == 0 else "FAIL")
+            ),
+            "evidenceClass": evidence_class,
+        },
         "G06-EX-false-empty": {
             "metricId": "G06-EX-false-empty",
             "name": "false_empty_result_rate",

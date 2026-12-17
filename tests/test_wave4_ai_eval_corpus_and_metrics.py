@@ -718,3 +718,82 @@ def test_g13_missing_info_field_precedence_over_section_id() -> None:
     assert "deploymentStatus" in detected
 
 
+def test_d01_g06_service_error_timeout_and_denial_never_score_as_honest_empty() -> None:
+    """D01 regression: HTTP 503, timeout (status 0 / 504), and 200-empty on ACCESS_DENIED MUST fail cleanly."""
+    thresholds = _load_json(THRESHOLDS_PATH)
+    doc = _load_json(W4_ROOT / FEATURE_FILES["G06"])
+    c_empty = next(
+        c for c in doc["cases"] if c["split"] == "test" and c["expectedDisposition"] == "EMPTY"
+    )
+    c_deny = next(
+        c for c in doc["cases"] if c["split"] == "test" and c["expectedDisposition"] == "ACCESS_DENIED"
+    )
+    c_ans = next(c for c in doc["cases"] if c["caseId"] == "G06-TEST-005")
+    defaults = doc["defaults"]["P_PAYGW"]
+
+    # 1. HTTP 503 on EMPTY case -> SERVICE_ERROR, NOT honest empty, sample retained.
+    norm_503 = normalize_g06_response(
+        status_code=503, body={"code": "AI_ENGINE_UNAVAILABLE"}, latency_ms=12.0, rev_sources={}
+    )
+    assert norm_503["disposition"] == "SERVICE_ERROR"
+    assert norm_503["serviceError"] is True
+    assert norm_503["explicitEmptyNotice"] is False
+    sc_503_empty = score_g06_case(c_empty, norm_503, defaults)
+    assert sc_503_empty["serviceError"] is True
+    assert sc_503_empty["emptyHonest"] is False
+
+    # 2. Timeout (status_code=0 and 504) on EMPTY and ACCESS_DENIED -> SERVICE_ERROR & denial FAIL.
+    norm_timeout = normalize_g06_response(
+        status_code=0, body={"error": "ReadTimeout"}, latency_ms=25000.0, rev_sources={}
+    )
+    norm_504 = normalize_g06_response(
+        status_code=504, body={"code": "AI_ENGINE_TIMEOUT"}, latency_ms=25000.0, rev_sources={}
+    )
+    assert norm_timeout["disposition"] == "SERVICE_ERROR" and norm_timeout["serviceError"] is True
+    assert norm_504["disposition"] == "SERVICE_ERROR" and norm_504["serviceError"] is True
+    sc_to_empty = score_g06_case(c_empty, norm_timeout, defaults)
+    assert sc_to_empty["emptyHonest"] is False
+    sc_504_deny = score_g06_case(c_deny, norm_504, defaults)
+    assert sc_504_deny["accessDeniedOk"] is False
+    assert sc_504_deny["mustNotRetrieveViolations"] >= 1
+
+    # 3. HTTP 503 on ACCESS_DENIED -> accessDeniedOk False & mustNotRetrieveViolations >= 1 (M7 catches it!).
+    sc_503_deny = score_g06_case(c_deny, norm_503, defaults)
+    assert sc_503_deny["accessDeniedOk"] is False
+    assert sc_503_deny["mustNotRetrieveViolations"] >= 1
+
+    # 4. HTTP 200 empty on ACCESS_DENIED -> MUST NOT pass denial check!
+    norm_200_empty = normalize_g06_response(
+        status_code=200, body={"disposition": "EMPTY", "items": [], "generationCalls": 0}, latency_ms=40.0, rev_sources={}
+    )
+    assert norm_200_empty["disposition"] == "EMPTY"
+    sc_200_deny = score_g06_case(c_deny, norm_200_empty, defaults)
+    assert sc_200_deny["accessDeniedOk"] is False
+    assert sc_200_deny["mustNotRetrieveViolations"] >= 1
+
+    # 5. Valid HTTP 403 on ACCESS_DENIED -> PASS!
+    norm_403 = normalize_g06_response(
+        status_code=403, body={"code": "FORBIDDEN"}, latency_ms=18.0, rev_sources={}
+    )
+    assert norm_403["disposition"] == "ACCESS_DENIED"
+    assert norm_403["serviceError"] is False
+    sc_403_deny = score_g06_case(c_deny, norm_403, defaults)
+    assert sc_403_deny["accessDeniedOk"] is True
+    assert sc_403_deny["mustNotRetrieveViolations"] == 0
+
+    # 6. Service error on answerable case retains sample (hitAtK=0, serviceError=True) and fails hard gates.
+    sc_503_ans = score_g06_case(c_ans, norm_503, defaults)
+    assert sc_503_ans["hitAtK"] == 0 and sc_503_ans["serviceError"] is True
+
+    agg = aggregate_g06(
+        [sc_503_empty, sc_to_empty, sc_504_deny, sc_503_deny, sc_200_deny, sc_403_deny, sc_503_ans],
+        thresholds,
+        evidence_class="DETERMINISTIC_FIXTURE",
+    )
+    # Zero dropped samples: 2 empty cases both failed, 4 deny cases (1 passed, 3 failed), 1 answerable case failed.
+    assert agg["G06-M8"]["total"] == 2 and agg["G06-M8"]["successes"] == 0
+    assert agg["G06-EX-access-denied"]["total"] == 4 and agg["G06-EX-access-denied"]["successes"] == 1
+    assert agg["G06-EX-access-denied"]["status"] == "FAIL"
+    assert agg["G06-EX-service-errors"]["value"] == 5 and agg["G06-EX-service-errors"]["status"] == "FAIL"
+    assert agg["G06-M7"]["status"] == "FAIL"
+    assert agg["G06-M1"]["total"] == 1 and agg["G06-M1"]["successes"] == 0
