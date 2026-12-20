@@ -489,7 +489,7 @@ def materialize_org1_northstar(*, split: str = "all") -> tuple[list[Path], dict[
                 )
             else:
                 ineligible_lids.add(lid)
-                flat_body = _flatten_md_headings(raw_content)[:1200]
+                flat_body = _flatten_md_headings(raw_content)
                 header_lines = [
                     f"# Formal Document Record `{lid}` (`status={d0.get('status')}`, `knowledge_eligible={bool(d0.get('knowledge_eligible'))}`)",
                     f"- **Document ID**: `{lid}` | **Title**: {d0.get('title')} | **Project**: `{d0.get('project_id')}` | **Status**: `{d0.get('status')}` | **Version**: `{d0.get('version')}`",
@@ -503,7 +503,7 @@ def materialize_org1_northstar(*, split: str = "all") -> tuple[list[Path], dict[
 
         elif fp.startswith("fixtures/"):
             ineligible_lids.add(lid)
-            raw_content = _flatten_md_headings(src_path.read_text(encoding="utf-8"))[:900]
+            raw_content = _flatten_md_headings(src_path.read_text(encoding="utf-8"))
             lines = [
                 f"# Test-Only Fixture Document `{lid}` (`status={d0.get('status')}`, `test_only=true`, `knowledge_eligible=false`)",
                 f"- **Fixture ID**: `{lid}` | **File**: `{fp}` | **Status**: `{d0.get('status')}` (`knowledge_eligible=false`)",
@@ -776,7 +776,7 @@ def materialize_enterprise_org(
                 f"- **Document ID**: `{did}` | **Title**: {d.get('title')} | **Project**: `{proj_id}` | **Status**: `{d.get('status')}` (`knowledge_eligible=false`)",
                 f"- **Governance Rule**: Document `{did}` has status `{d.get('status')}` (`knowledge_eligible=false`) and is strictly excluded from authoritative policy citations.",
                 f"- **Summary**: {d.get('summary')}",
-                raw_md[:900],
+                raw_md,
             ]
             dst_path = corpus_dir / f"{did}.md"
             dst_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

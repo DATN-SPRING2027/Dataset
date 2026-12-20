@@ -1,0 +1,12 @@
+{
+  "system_name": "S3_hybrid_rerank",
+  "dataset_key": "org1_northstar",
+  "doc_count": 205,
+  "chunk_count": 1333,
+  "elapsed_seconds": 17.1088,
+  "docs_per_second": 11.98,
+  "embedding_tokens": 603812,
+  "llm_tokens": 0,
+  "peak_vram_gb": 30.6,
+  "meta": {}
+}

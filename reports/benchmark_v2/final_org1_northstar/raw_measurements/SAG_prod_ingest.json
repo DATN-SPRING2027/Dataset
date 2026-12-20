@@ -1,0 +1,21 @@
+{
+  "system_name": "SAG_prod",
+  "dataset_key": "org1_northstar",
+  "doc_count": 205,
+  "chunk_count": 8343,
+  "elapsed_seconds": 505.8589,
+  "docs_per_second": 0.41,
+  "embedding_tokens": 940532,
+  "llm_tokens": 0,
+  "peak_vram_gb": 33.052,
+  "meta": {
+    "project_id": "38b6c5b595e2b39c50b36c40",
+    "profile": "Production SAG (config.py default: Phase 5A E0/E1 + DenseGraph + Leiden Tree + Propagation v2, router disabled)",
+    "documents": 205,
+    "knowledge_units": 8343,
+    "mode": "foundation_graph_tree",
+    "tree_published": false,
+    "tree_status": "rejected_or_empty_after_job(succeeded)",
+    "conflict_resolution_job_enabled": false
+  }
+}

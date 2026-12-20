@@ -1,0 +1,12 @@
+{
+  "system_name": "S2_hybrid_rrf",
+  "dataset_key": "org4_mediflow",
+  "doc_count": 146,
+  "chunk_count": 154,
+  "elapsed_seconds": 1.2525,
+  "docs_per_second": 116.57,
+  "embedding_tokens": 38591,
+  "llm_tokens": 0,
+  "peak_vram_gb": 29.324,
+  "meta": {}
+}

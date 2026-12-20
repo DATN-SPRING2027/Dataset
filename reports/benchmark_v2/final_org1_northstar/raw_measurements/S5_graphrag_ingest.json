@@ -1,0 +1,19 @@
+{
+  "system_name": "S5_graphrag",
+  "dataset_key": "org1_northstar",
+  "doc_count": 205,
+  "chunk_count": 1333,
+  "elapsed_seconds": 654.3856,
+  "docs_per_second": 0.31,
+  "embedding_tokens": 670428,
+  "llm_tokens": 1119748,
+  "peak_vram_gb": 30.606,
+  "meta": {
+    "architecture": "Microsoft GraphRAG Local Search (Edge et al. 2024)",
+    "extraction_windows": 745,
+    "fallback_windows": 6,
+    "kg_entities": 2515,
+    "kg_edges": 3776,
+    "leiden_communities": 80
+  }
+}

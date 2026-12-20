@@ -1,0 +1,21 @@
+{
+  "system_name": "SAG_prod",
+  "dataset_key": "org3_cloudops",
+  "doc_count": 145,
+  "chunk_count": 248,
+  "elapsed_seconds": 162.0785,
+  "docs_per_second": 0.89,
+  "embedding_tokens": 42161,
+  "llm_tokens": 0,
+  "peak_vram_gb": 28.267,
+  "meta": {
+    "project_id": "ece12a25f99030bc44ccb877",
+    "profile": "Production SAG (config.py default: Phase 5A E0/E1 + DenseGraph + Leiden Tree + Propagation v2, router disabled)",
+    "documents": 145,
+    "knowledge_units": 248,
+    "mode": "foundation_graph_tree",
+    "tree_published": true,
+    "tree_status": "active",
+    "conflict_resolution_job_enabled": false
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "system_name": "S2_hybrid_rrf",
+  "dataset_key": "retrievalci_v0",
+  "doc_count": 81,
+  "chunk_count": 595,
+  "elapsed_seconds": 6.0308,
+  "docs_per_second": 13.43,
+  "embedding_tokens": 209276,
+  "llm_tokens": 0,
+  "peak_vram_gb": 29.904,
+  "meta": {}
+}

@@ -1,0 +1,20 @@
+{
+  "system_name": "S6_hipporag_ppr",
+  "dataset_key": "org2_nova",
+  "doc_count": 148,
+  "chunk_count": 155,
+  "elapsed_seconds": 66.7056,
+  "docs_per_second": 2.22,
+  "embedding_tokens": 46006,
+  "llm_tokens": 91531,
+  "peak_vram_gb": 29.323,
+  "meta": {
+    "architecture": "HippoRAG 2 (OpenIE KG + Synonymy Edges + Entity-Passage PPR)",
+    "extraction_windows": 148,
+    "fallback_windows": 0,
+    "kg_entities": 523,
+    "openie_edges": 768,
+    "synonymy_edges": 1489,
+    "total_graph_edges": 3529
+  }
+}

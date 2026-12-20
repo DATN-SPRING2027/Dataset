@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "dataset_key": "vn_mteb",
+  "documents_scanned": 130,
+  "questions_scanned": 50,
+  "corpus_sha256": "ccf851173f924da23a14912beb3e2673cf4f49b51b25023a63835cf0f85490e9",
+  "questions_sha256": "163d3b59acee6d4caee0fc4ba01d54cc03b7a7b6dcfa89b7d6b439b3c934e131",
+  "violations": [],
+  "warnings": [],
+  "stats": {
+    "unique_docs": 130,
+    "answerable_questions": 50,
+    "unanswerable_questions": 0,
+    "multi_gold_questions": 20
+  }
+}

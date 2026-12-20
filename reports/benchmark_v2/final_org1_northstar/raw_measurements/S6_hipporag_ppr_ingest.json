@@ -1,0 +1,20 @@
+{
+  "system_name": "S6_hipporag_ppr",
+  "dataset_key": "org1_northstar",
+  "doc_count": 205,
+  "chunk_count": 1333,
+  "elapsed_seconds": 430.5508,
+  "docs_per_second": 0.48,
+  "embedding_tokens": 643075,
+  "llm_tokens": 906881,
+  "peak_vram_gb": 30.61,
+  "meta": {
+    "architecture": "HippoRAG 2 (OpenIE KG + Synonymy Edges + Entity-Passage PPR)",
+    "extraction_windows": 745,
+    "fallback_windows": 17,
+    "kg_entities": 3693,
+    "openie_edges": 5178,
+    "synonymy_edges": 10331,
+    "total_graph_edges": 32417
+  }
+}

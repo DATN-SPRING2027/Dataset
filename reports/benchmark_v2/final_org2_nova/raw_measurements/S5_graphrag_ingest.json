@@ -1,0 +1,19 @@
+{
+  "system_name": "S5_graphrag",
+  "dataset_key": "org2_nova",
+  "doc_count": 148,
+  "chunk_count": 155,
+  "elapsed_seconds": 106.6552,
+  "docs_per_second": 1.39,
+  "embedding_tokens": 52115,
+  "llm_tokens": 138964,
+  "peak_vram_gb": 29.321,
+  "meta": {
+    "architecture": "Microsoft GraphRAG Local Search (Edge et al. 2024)",
+    "extraction_windows": 148,
+    "fallback_windows": 0,
+    "kg_entities": 401,
+    "kg_edges": 596,
+    "leiden_communities": 29
+  }
+}

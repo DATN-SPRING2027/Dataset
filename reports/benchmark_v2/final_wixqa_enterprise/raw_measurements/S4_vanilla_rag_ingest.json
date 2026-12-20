@@ -1,0 +1,12 @@
+{
+  "system_name": "S4_vanilla_rag",
+  "dataset_key": "wixqa_enterprise",
+  "doc_count": 30,
+  "chunk_count": 134,
+  "elapsed_seconds": 1.3345,
+  "docs_per_second": 22.48,
+  "embedding_tokens": 31425,
+  "llm_tokens": 0,
+  "peak_vram_gb": 28.57,
+  "meta": {}
+}

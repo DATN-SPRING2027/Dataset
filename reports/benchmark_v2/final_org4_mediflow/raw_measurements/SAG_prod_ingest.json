@@ -1,0 +1,21 @@
+{
+  "system_name": "SAG_prod",
+  "dataset_key": "org4_mediflow",
+  "doc_count": 146,
+  "chunk_count": 249,
+  "elapsed_seconds": 144.8965,
+  "docs_per_second": 1.01,
+  "embedding_tokens": 41445,
+  "llm_tokens": 0,
+  "peak_vram_gb": 28.264,
+  "meta": {
+    "project_id": "673d1e7fc2eb81c306167e76",
+    "profile": "Production SAG (config.py default: Phase 5A E0/E1 + DenseGraph + Leiden Tree + Propagation v2, router disabled)",
+    "documents": 146,
+    "knowledge_units": 249,
+    "mode": "foundation_graph_tree",
+    "tree_published": true,
+    "tree_status": "active",
+    "conflict_resolution_job_enabled": false
+  }
+}
