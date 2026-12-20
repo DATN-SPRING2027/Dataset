@@ -1,0 +1,57 @@
+{
+  "benchmark_version": "2.0.0",
+  "dataset_key": "retrievalci_v0",
+  "dataset_name": "RetrievalCI Bench-v0 (EnterpriseRAG-Bench Stratified)",
+  "language": "en",
+  "split": "all",
+  "corpus_documents": 81,
+  "questions_total": 50,
+  "corpus_sha256": "60d8bb09feff1484da3538272ee4c78088cc5266132ca1c39348e33610b65427",
+  "questions_sha256": "a0ad5ac0c5462e1eafcf40735219aedfa001544f700cac37a85ea9377d95603f",
+  "anti_leakage_passed": true,
+  "post_hoc_harness_filtering_applied": false,
+  "flexible_k_used": false,
+  "cache_replay_used": false,
+  "top_k": 5,
+  "k_values": [
+    1,
+    3,
+    5,
+    10
+  ],
+  "warmup_queries": 3,
+  "latency_repeats": 2,
+  "systems_evaluated": [
+    "S0_bm25",
+    "S1_dense",
+    "S2_hybrid_rrf",
+    "S3_hybrid_rerank",
+    "S4_vanilla_rag",
+    "SAG_base",
+    "SAG_graph_tree",
+    "SAG_full"
+  ],
+  "models": {
+    "embedder": "Qwen/Qwen3-Embedding-0.6B",
+    "reranker": "BAAI/bge-reranker-v2-m3",
+    "generator": "Qwen/Qwen2.5-7B-Instruct",
+    "judge": "disabled"
+  },
+  "hardware": {
+    "platform": "Linux 4.19.0-gvisor (x86_64)",
+    "gpu_name": "NVIDIA L40S",
+    "gpu_vram_gb": 44.99,
+    "cpu_count": 24,
+    "ram_gb": 902.91,
+    "python_version": "3.12.1",
+    "cuda_version": null,
+    "vllm_version": null,
+    "qdrant_mode": "local_loopback_127.0.0.1:6333",
+    "postgres_mode": "local_loopback_127.0.0.1:5432",
+    "dataset_git_sha": "",
+    "sag_git_sha": ""
+  },
+  "finished_at": "2026-12-20T05:58:32.144023+00:00",
+  "container_cold_start_seconds": 94.7,
+  "modal_gpu_requested": "L40S"
+}

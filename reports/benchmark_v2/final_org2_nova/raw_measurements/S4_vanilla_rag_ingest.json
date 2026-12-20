@@ -1,0 +1,12 @@
+{
+  "system_name": "S4_vanilla_rag",
+  "dataset_key": "org2_nova",
+  "doc_count": 148,
+  "chunk_count": 176,
+  "elapsed_seconds": 1.8976,
+  "docs_per_second": 77.99,
+  "embedding_tokens": 39688,
+  "llm_tokens": 0,
+  "peak_vram_gb": 28.792,
+  "meta": {}
+}

@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "dataset_key": "org4_mediflow",
+  "documents_scanned": 146,
+  "questions_scanned": 50,
+  "corpus_sha256": "0fe2a489ea4aaa8010fb68d714f71127eb0d339baa9ca4457f24ca1596b87176",
+  "questions_sha256": "e9c7e06f9058eab0e00f18080cfd76bc279a913f90cea7b830e6562c5391f323",
+  "violations": [],
+  "warnings": [],
+  "stats": {
+    "unique_docs": 146,
+    "answerable_questions": 50,
+    "unanswerable_questions": 0,
+    "multi_gold_questions": 6
+  }
+}

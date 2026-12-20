@@ -1,0 +1,20 @@
+{
+  "system_name": "S6_hipporag_ppr",
+  "dataset_key": "wixqa_enterprise",
+  "doc_count": 30,
+  "chunk_count": 125,
+  "elapsed_seconds": 27.135,
+  "docs_per_second": 1.11,
+  "embedding_tokens": 33362,
+  "llm_tokens": 47103,
+  "peak_vram_gb": 28.662,
+  "meta": {
+    "architecture": "HippoRAG 2 (OpenIE KG + Synonymy Edges + Entity-Passage PPR)",
+    "extraction_windows": 59,
+    "fallback_windows": 1,
+    "kg_entities": 652,
+    "openie_edges": 477,
+    "synonymy_edges": 471,
+    "total_graph_edges": 2531
+  }
+}

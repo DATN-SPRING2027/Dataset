@@ -1,0 +1,22 @@
+{
+  "system_name": "SAG_prod",
+  "dataset_key": "retrievalci_v0",
+  "doc_count": 81,
+  "chunk_count": 3622,
+  "elapsed_seconds": 222.3185,
+  "docs_per_second": 0.36,
+  "embedding_tokens": 241354,
+  "llm_tokens": 0,
+  "peak_vram_gb": 29.002,
+  "meta": {
+    "project_id": "f069e9298b9d53d552a4cc11",
+    "profile": "SAG + Phase 5A FOUNDATION (E0/E1 + DenseGraph + Leiden Tree), fixed Top-K, no Pre-Retrieve router",
+    "documents": 81,
+    "knowledge_units": 3622,
+    "mode": "foundation_graph_tree",
+    "tree_published": true,
+    "tree_status": "active",
+    "conflict_resolution_job_enabled": false,
+    "profile_alias_of": "SAG_graph_tree (identical production config, Modal L40S pilot ap-Mm7w5F93gewLeLeB8CY4jX)"
+  }
+}

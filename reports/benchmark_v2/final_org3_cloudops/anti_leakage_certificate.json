@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "dataset_key": "org3_cloudops",
+  "documents_scanned": 145,
+  "questions_scanned": 50,
+  "corpus_sha256": "8c5cad33d587a3fec68b901e23bf6cbe9a5b395f4983cb9df40c2e14a320945d",
+  "questions_sha256": "0e1f9305d157ca499dc980b8c655adcfce89df578d9d97872d272424062fd7ab",
+  "violations": [],
+  "warnings": [],
+  "stats": {
+    "unique_docs": 145,
+    "answerable_questions": 50,
+    "unanswerable_questions": 0,
+    "multi_gold_questions": 5
+  }
+}

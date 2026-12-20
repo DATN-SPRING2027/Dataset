@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "dataset_key": "org1_northstar",
+  "documents_scanned": 205,
+  "questions_scanned": 56,
+  "corpus_sha256": "e5da1161db37c2f14ec317ba199037bb6797b8bac92547f0bf4cb46cb5e165f1",
+  "questions_sha256": "51aae9d75f5c5d9cbb18f6a661943e22ebdaefaee2f1758cec9f55d72dc70f81",
+  "violations": [],
+  "warnings": [],
+  "stats": {
+    "unique_docs": 205,
+    "answerable_questions": 54,
+    "unanswerable_questions": 2,
+    "multi_gold_questions": 22
+  }
+}

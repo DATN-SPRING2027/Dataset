@@ -1,0 +1,57 @@
+{
+  "benchmark_version": "2.0.0",
+  "dataset_key": "org4_mediflow",
+  "dataset_name": "Org 4: MediFlow HealthTech (Clean Zero-Leakage)",
+  "language": "vi",
+  "split": "all",
+  "corpus_documents": 146,
+  "questions_total": 50,
+  "corpus_sha256": "0fe2a489ea4aaa8010fb68d714f71127eb0d339baa9ca4457f24ca1596b87176",
+  "questions_sha256": "e9c7e06f9058eab0e00f18080cfd76bc279a913f90cea7b830e6562c5391f323",
+  "anti_leakage_passed": true,
+  "post_hoc_harness_filtering_applied": false,
+  "flexible_k_used": false,
+  "cache_replay_used": false,
+  "top_k": 5,
+  "k_values": [
+    1,
+    3,
+    5,
+    10
+  ],
+  "warmup_queries": 3,
+  "latency_repeats": 1,
+  "systems_evaluated": [
+    "S0_bm25",
+    "S4_vanilla_rag",
+    "S2_hybrid_rrf",
+    "S3_hybrid_rerank",
+    "S5_graphrag",
+    "S6_hipporag_ppr",
+    "S7_raptor_tree",
+    "SAG_prod"
+  ],
+  "models": {
+    "embedder": "Qwen/Qwen3-Embedding-0.6B",
+    "reranker": "BAAI/bge-reranker-v2-m3",
+    "generator": "Qwen/Qwen2.5-7B-Instruct",
+    "judge": "disabled"
+  },
+  "hardware": {
+    "platform": "Linux 4.19.0-gvisor (x86_64)",
+    "gpu_name": "NVIDIA L40S",
+    "gpu_vram_gb": 44.99,
+    "cpu_count": 24,
+    "ram_gb": 902.84,
+    "python_version": "3.12.1",
+    "cuda_version": null,
+    "vllm_version": null,
+    "qdrant_mode": "local_loopback_127.0.0.1:6333",
+    "postgres_mode": "local_loopback_127.0.0.1:5432",
+    "dataset_git_sha": "",
+    "sag_git_sha": ""
+  },
+  "finished_at": "2026-12-20T08:01:51.910993+00:00",
+  "container_cold_start_seconds": 84.64,
+  "modal_gpu_requested": "L40S"
+}

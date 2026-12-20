@@ -1,0 +1,12 @@
+{
+  "system_name": "S4_vanilla_rag",
+  "dataset_key": "retrievalci_v0",
+  "doc_count": 81,
+  "chunk_count": 770,
+  "elapsed_seconds": 5.2983,
+  "docs_per_second": 15.29,
+  "embedding_tokens": 207519,
+  "llm_tokens": 0,
+  "peak_vram_gb": 29.27,
+  "meta": {}
+}

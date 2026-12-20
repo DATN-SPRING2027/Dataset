@@ -1,0 +1,21 @@
+{
+  "system_name": "SAG_prod",
+  "dataset_key": "vn_mteb",
+  "doc_count": 130,
+  "chunk_count": 407,
+  "elapsed_seconds": 149.1895,
+  "docs_per_second": 0.87,
+  "embedding_tokens": 54138,
+  "llm_tokens": 0,
+  "peak_vram_gb": 28.653,
+  "meta": {
+    "project_id": "fe49aab50c55258856c73bae",
+    "profile": "Production SAG (config.py default: Phase 5A E0/E1 + DenseGraph + Leiden Tree + Propagation v2, router disabled)",
+    "documents": 130,
+    "knowledge_units": 407,
+    "mode": "foundation_graph_tree",
+    "tree_published": true,
+    "tree_status": "active",
+    "conflict_resolution_job_enabled": false
+  }
+}

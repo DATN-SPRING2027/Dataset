@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "dataset_key": "org2_nova",
+  "documents_scanned": 148,
+  "questions_scanned": 50,
+  "corpus_sha256": "23f1788d9a4f76aba1e82984f7c79fc72c65d129fe2d56bcf2ecc3d15c97f6bb",
+  "questions_sha256": "0ff79815030731d3fb533e85f319dcea5d416b567a430a036edf446b3213d43a",
+  "violations": [],
+  "warnings": [],
+  "stats": {
+    "unique_docs": 148,
+    "answerable_questions": 50,
+    "unanswerable_questions": 0,
+    "multi_gold_questions": 7
+  }
+}
