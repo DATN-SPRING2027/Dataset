@@ -1,0 +1,55 @@
+{
+  "benchmark_version": "2.0.0",
+  "dataset_key": "org1_northstar",
+  "dataset_name": "Org 1: Northstar Commerce Systems (Clean Zero-Leakage)",
+  "language": "vi",
+  "split": "all",
+  "corpus_documents": 205,
+  "questions_total": 56,
+  "corpus_sha256": "e5da1161db37c2f14ec317ba199037bb6797b8bac92547f0bf4cb46cb5e165f1",
+  "questions_sha256": "51aae9d75f5c5d9cbb18f6a661943e22ebdaefaee2f1758cec9f55d72dc70f81",
+  "anti_leakage_passed": true,
+  "post_hoc_harness_filtering_applied": false,
+  "flexible_k_used": false,
+  "cache_replay_used": false,
+  "top_k": 5,
+  "k_values": [
+    1,
+    3,
+    5,
+    10
+  ],
+  "warmup_queries": 3,
+  "latency_repeats": 1,
+  "systems_evaluated": [
+    "S0_bm25",
+    "S4_vanilla_rag",
+    "S2_hybrid_rrf",
+    "S3_hybrid_rerank",
+    "S5_graphrag",
+    "S6_hipporag_ppr",
+    "S7_raptor_tree",
+    "SAG_prod"
+  ],
+  "models": {
+    "embedder": "Qwen/Qwen3-Embedding-0.6B",
+    "reranker": "BAAI/bge-reranker-v2-m3",
+    "generator": "Qwen/Qwen2.5-7B-Instruct",
+    "judge": "disabled"
+  },
+  "hardware": {
+    "platform": "Linux 4.19.0-gvisor (x86_64)",
+    "gpu_name": "NVIDIA L40S",
+    "gpu_vram_gb": 44.99,
+    "cpu_count": 24,
+    "ram_gb": 902.91,
+    "python_version": "3.12.1",
+    "cuda_version": null,
+    "vllm_version": null,
+    "qdrant_mode": "local_loopback_127.0.0.1:6333",
+    "postgres_mode": "local_loopback_127.0.0.1:5432",
+    "dataset_git_sha": "",
+    "sag_git_sha": ""
+  },
+  "finished_at": "2026-12-20T07:39:49.816150+00:00"
+}

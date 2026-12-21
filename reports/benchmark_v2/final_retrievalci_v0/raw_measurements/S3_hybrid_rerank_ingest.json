@@ -1,0 +1,12 @@
+{
+  "system_name": "S3_hybrid_rerank",
+  "dataset_key": "retrievalci_v0",
+  "doc_count": 81,
+  "chunk_count": 595,
+  "elapsed_seconds": 6.1199,
+  "docs_per_second": 13.24,
+  "embedding_tokens": 209276,
+  "llm_tokens": 0,
+  "peak_vram_gb": 29.904,
+  "meta": {}
+}

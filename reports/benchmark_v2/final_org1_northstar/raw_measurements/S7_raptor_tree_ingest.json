@@ -1,0 +1,21 @@
+{
+  "system_name": "S7_raptor_tree",
+  "dataset_key": "org1_northstar",
+  "doc_count": 205,
+  "chunk_count": 1562,
+  "elapsed_seconds": 120.4487,
+  "docs_per_second": 1.7,
+  "embedding_tokens": 640888,
+  "llm_tokens": 387262,
+  "peak_vram_gb": 30.606,
+  "meta": {
+    "architecture": "RAPTOR Collapsed-Tree Retrieval (Sarthi et al. 2024)",
+    "level_counts": {
+      "0": 1333,
+      "1": 192,
+      "2": 32,
+      "3": 5
+    },
+    "total_tree_nodes": 1562
+  }
+}

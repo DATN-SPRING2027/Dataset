@@ -1,0 +1,21 @@
+{
+  "system_name": "S7_raptor_tree",
+  "dataset_key": "retrievalci_v0",
+  "doc_count": 81,
+  "chunk_count": 690,
+  "elapsed_seconds": 55.8547,
+  "docs_per_second": 1.45,
+  "embedding_tokens": 226555,
+  "llm_tokens": 130463,
+  "peak_vram_gb": 29.908,
+  "meta": {
+    "architecture": "RAPTOR Collapsed-Tree Retrieval (Sarthi et al. 2024)",
+    "level_counts": {
+      "0": 595,
+      "1": 79,
+      "2": 14,
+      "3": 2
+    },
+    "total_tree_nodes": 690
+  }
+}

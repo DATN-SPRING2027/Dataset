@@ -1,0 +1,12 @@
+{
+  "system_name": "S4_vanilla_rag",
+  "dataset_key": "org4_mediflow",
+  "doc_count": 146,
+  "chunk_count": 173,
+  "elapsed_seconds": 1.6693,
+  "docs_per_second": 87.46,
+  "embedding_tokens": 39123,
+  "llm_tokens": 0,
+  "peak_vram_gb": 28.936,
+  "meta": {}
+}

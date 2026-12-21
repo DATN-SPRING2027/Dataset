@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "dataset_key": "retrievalci_v0",
+  "documents_scanned": 81,
+  "questions_scanned": 50,
+  "corpus_sha256": "60d8bb09feff1484da3538272ee4c78088cc5266132ca1c39348e33610b65427",
+  "questions_sha256": "a0ad5ac0c5462e1eafcf40735219aedfa001544f700cac37a85ea9377d95603f",
+  "violations": [],
+  "warnings": [],
+  "stats": {
+    "unique_docs": 81,
+    "answerable_questions": 45,
+    "unanswerable_questions": 5,
+    "multi_gold_questions": 19
+  }
+}

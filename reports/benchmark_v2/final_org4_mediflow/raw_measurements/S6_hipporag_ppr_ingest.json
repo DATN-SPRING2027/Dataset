@@ -1,0 +1,20 @@
+{
+  "system_name": "S6_hipporag_ppr",
+  "dataset_key": "org4_mediflow",
+  "doc_count": 146,
+  "chunk_count": 154,
+  "elapsed_seconds": 65.2662,
+  "docs_per_second": 2.24,
+  "embedding_tokens": 45459,
+  "llm_tokens": 90266,
+  "peak_vram_gb": 29.328,
+  "meta": {
+    "architecture": "HippoRAG 2 (OpenIE KG + Synonymy Edges + Entity-Passage PPR)",
+    "extraction_windows": 146,
+    "fallback_windows": 0,
+    "kg_entities": 527,
+    "openie_edges": 750,
+    "synonymy_edges": 1475,
+    "total_graph_edges": 3518
+  }
+}

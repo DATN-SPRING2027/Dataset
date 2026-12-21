@@ -1,0 +1,21 @@
+{
+  "system_name": "SAG_prod",
+  "dataset_key": "org2_nova",
+  "doc_count": 148,
+  "chunk_count": 254,
+  "elapsed_seconds": 168.0043,
+  "docs_per_second": 0.88,
+  "embedding_tokens": 41872,
+  "llm_tokens": 0,
+  "peak_vram_gb": 28.265,
+  "meta": {
+    "project_id": "0b909d8dacf32e0f66e2ab31",
+    "profile": "Production SAG (config.py default: Phase 5A E0/E1 + DenseGraph + Leiden Tree + Propagation v2, router disabled)",
+    "documents": 148,
+    "knowledge_units": 254,
+    "mode": "foundation_graph_tree",
+    "tree_published": true,
+    "tree_status": "active",
+    "conflict_resolution_job_enabled": false
+  }
+}

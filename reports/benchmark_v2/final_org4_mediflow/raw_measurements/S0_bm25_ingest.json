@@ -1,0 +1,12 @@
+{
+  "system_name": "S0_bm25",
+  "dataset_key": "org4_mediflow",
+  "doc_count": 146,
+  "chunk_count": 154,
+  "elapsed_seconds": 0.0063,
+  "docs_per_second": 23251.08,
+  "embedding_tokens": 0,
+  "llm_tokens": 0,
+  "peak_vram_gb": 28.018,
+  "meta": {}
+}

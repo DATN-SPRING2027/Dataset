@@ -1,0 +1,20 @@
+{
+  "system_name": "S7_raptor_tree",
+  "dataset_key": "org4_mediflow",
+  "doc_count": 146,
+  "chunk_count": 176,
+  "elapsed_seconds": 17.2273,
+  "docs_per_second": 8.47,
+  "embedding_tokens": 42506,
+  "llm_tokens": 36566,
+  "peak_vram_gb": 29.328,
+  "meta": {
+    "architecture": "RAPTOR Collapsed-Tree Retrieval (Sarthi et al. 2024)",
+    "level_counts": {
+      "0": 154,
+      "1": 20,
+      "2": 2
+    },
+    "total_tree_nodes": 176
+  }
+}

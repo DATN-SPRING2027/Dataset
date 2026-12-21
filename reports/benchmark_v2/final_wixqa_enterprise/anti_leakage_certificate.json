@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "dataset_key": "wixqa_enterprise",
+  "documents_scanned": 30,
+  "questions_scanned": 20,
+  "corpus_sha256": "2fb58a5a5747f578319a2e36d0e128b8231b4911d0034e70aede22ecc236e296",
+  "questions_sha256": "df37022318214b7ed1a27bf0cefc866c443f704fbcd04c782739fca2bae1b39f",
+  "violations": [],
+  "warnings": [],
+  "stats": {
+    "unique_docs": 30,
+    "answerable_questions": 20,
+    "unanswerable_questions": 0,
+    "multi_gold_questions": 9
+  }
+}

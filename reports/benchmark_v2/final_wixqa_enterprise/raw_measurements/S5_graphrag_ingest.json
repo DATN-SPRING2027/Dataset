@@ -1,0 +1,19 @@
+{
+  "system_name": "S5_graphrag",
+  "dataset_key": "wixqa_enterprise",
+  "doc_count": 30,
+  "chunk_count": 125,
+  "elapsed_seconds": 59.2286,
+  "docs_per_second": 0.51,
+  "embedding_tokens": 40145,
+  "llm_tokens": 79998,
+  "peak_vram_gb": 28.658,
+  "meta": {
+    "architecture": "Microsoft GraphRAG Local Search (Edge et al. 2024)",
+    "extraction_windows": 59,
+    "fallback_windows": 0,
+    "kg_entities": 345,
+    "kg_edges": 325,
+    "leiden_communities": 57
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "system_name": "SAG_prod",
+  "dataset_key": "wixqa_enterprise",
+  "doc_count": 30,
+  "chunk_count": 139,
+  "elapsed_seconds": 44.7477,
+  "docs_per_second": 0.67,
+  "embedding_tokens": 27889,
+  "llm_tokens": 0,
+  "peak_vram_gb": 28.381,
+  "meta": {
+    "project_id": "72d8707d596494316cbc8ff1",
+    "profile": "Production SAG (config.py default: Phase 5A E0/E1 + DenseGraph + Leiden Tree + Propagation v2, router disabled)",
+    "documents": 30,
+    "knowledge_units": 139,
+    "mode": "foundation_graph_tree",
+    "tree_published": true,
+    "tree_status": "active",
+    "conflict_resolution_job_enabled": false
+  }
+}
