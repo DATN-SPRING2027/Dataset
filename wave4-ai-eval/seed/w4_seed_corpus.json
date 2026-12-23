@@ -1,0 +1,872 @@
+{
+  "schemaVersion": "1.0.0",
+  "datasetId": "continuum-w4-ai-eval-corpus",
+  "datasetKind": "wave4_product_ai_seed",
+  "synthetic": true,
+  "containsGoldAnswers": false,
+  "defaultTimezone": "Asia/Ho_Chi_Minh",
+  "anchorDate": "2026-12-14",
+  "provenanceNotice": "100% synthetic. No real tenant data, no credentials. Actor keys are mapped to isolated-env accounts by the loader (credentials live only in .local/wave4-env/accounts.md). This seed contains no questions, expected answers or labels; those live in ../eval/*.json.",
+  "loaderContract": {
+    "mustUseRealApplicationServices": true,
+    "notes": [
+      "Projects, memberships, Tasks, Task Notes, Project Documents, reviews, Handovers, revisions, assignments and follow-ups must be created through DATN_BE APIs/services of the isolated env so that outbox -> SAG indexing and eligibility are produced by the real pipeline.",
+      "knowledgeTarget is the state the loader must reach through real actions (approve -> index; revoke action; reject review). FAILED requires a controlled indexing failure induced by the env owner (e.g. pausing the SAG worker or an unsupported payload) and must be recorded, not written directly into a database.",
+      "Timestamps are local Asia/Ho_Chi_Minh. Where the real API sets createdAt server-side, the loader records the actual timestamps in the id-map; period-sensitive G13 cases use the recorded actual times."
+    ]
+  },
+  "organizations": [
+    {
+      "orgKey": "ORG_LUMEN",
+      "name": "Lumen Fintech (W4 Eval)",
+      "projects": [
+        {"projectKey": "P_PAYGW", "name": "Payments Gateway v2", "code": "PAYGW"},
+        {"projectKey": "P_MOBILE", "name": "Mobile Banking App", "code": "MOB"}
+      ]
+    },
+    {
+      "orgKey": "ORG_HARBOR",
+      "name": "Harbor Logistics (W4 Eval)",
+      "projects": [
+        {"projectKey": "P_FLEET", "name": "Fleet Tracker", "code": "FLT"}
+      ]
+    }
+  ],
+  "actors": [
+    {"actorKey": "platform_operator", "orgKey": null, "displayName": "Pham Van Operator", "platformRole": "PLATFORM_OPERATOR", "memberships": []},
+    {"actorKey": "org_admin", "orgKey": "ORG_LUMEN", "displayName": "Le Thi Manager", "orgRole": "ADMIN", "membershipStatus": "ACTIVE", "memberships": []},
+    {"actorKey": "leader_paygw", "orgKey": "ORG_LUMEN", "displayName": "Tran Quoc Leader", "orgRole": "MEMBER", "membershipStatus": "ACTIVE", "memberships": [{"projectKey": "P_PAYGW", "projectRole": "TEAM_LEADER"}]},
+    {"actorKey": "member_a", "orgKey": "ORG_LUMEN", "displayName": "Nguyen Van An", "orgRole": "MEMBER", "membershipStatus": "ACTIVE", "memberships": [{"projectKey": "P_PAYGW", "projectRole": "MEMBER"}], "handoverResponsibility": "DEPARTING_A"},
+    {"actorKey": "member_b", "orgKey": "ORG_LUMEN", "displayName": "Do Thi Binh", "orgRole": "MEMBER", "membershipStatus": "ACTIVE", "memberships": [{"projectKey": "P_PAYGW", "projectRole": "MEMBER"}], "handoverResponsibility": "SUCCESSOR_B"},
+    {"actorKey": "coordinator_d", "orgKey": "ORG_LUMEN", "displayName": "Vu Minh Duc", "orgRole": "MEMBER", "membershipStatus": "ACTIVE", "memberships": [{"projectKey": "P_PAYGW", "projectRole": "MEMBER"}], "handoverResponsibility": "COORDINATOR_D"},
+    {"actorKey": "member_b2", "orgKey": "ORG_LUMEN", "displayName": "Hoang Gia Bao", "orgRole": "MEMBER", "membershipStatus": "ACTIVE", "memberships": [{"projectKey": "P_PAYGW", "projectRole": "MEMBER"}], "handoverResponsibility": "REPLACEMENT_SUCCESSOR"},
+    {"actorKey": "member_c", "orgKey": "ORG_LUMEN", "displayName": "Bui Thanh Chau", "orgRole": "MEMBER", "membershipStatus": "ACTIVE", "memberships": [{"projectKey": "P_MOBILE", "projectRole": "MEMBER"}]},
+    {"actorKey": "suspended_s", "orgKey": "ORG_LUMEN", "displayName": "Dang Suspended", "orgRole": "MEMBER", "membershipStatus": "SUSPENDED", "memberships": [{"projectKey": "P_PAYGW", "projectRole": "MEMBER"}]},
+    {"actorKey": "removed_r", "orgKey": "ORG_LUMEN", "displayName": "Ly Removed", "orgRole": "MEMBER", "membershipStatus": "REMOVED", "memberships": []},
+    {"actorKey": "outsider_x", "orgKey": "ORG_HARBOR", "displayName": "Ngo Outsider", "orgRole": "ADMIN", "membershipStatus": "ACTIVE", "memberships": [{"projectKey": "P_FLEET", "projectRole": "TEAM_LEADER"}]}
+  ],
+  "documents": [
+    {
+      "sourceKey": "D01_ADR_CONFIRMATION",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "ARCHITECTURE_DECISION",
+      "language": "en",
+      "authorActorKey": "member_a",
+      "title": "ADR-007 Payment confirmation flow",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-09-10T10:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "leader_paygw",
+          "knowledgeTarget": "SUPERSEDED",
+          "supersededByVersion": 2,
+          "sections": [
+            {"sectionId": "S1", "heading": "Context", "text": "Merchants call POST /v2/payment-intents/{id}/confirm and wait for the acquiring bank (VietAcq) to answer. Bank latency p95 is 6.2 s and occasionally exceeds 25 s during end-of-day settlement."},
+            {"sectionId": "S2", "heading": "Decision", "text": "Confirmation is synchronous. The gateway holds the HTTP request open and calls the bank adapter with a 30 second timeout. On timeout the intent moves to UNKNOWN and an operator reconciles it manually the next morning."},
+            {"sectionId": "S3", "heading": "Consequences", "text": "Simple client integration. Long-held connections limit throughput to about 120 confirmations per second per gateway pod."}
+          ]
+        },
+        {
+          "version": 2,
+          "createdAt": "2026-11-20T15:30:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "leader_paygw",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Context", "text": "ADR-007 v1 (synchronous confirmation, 30 s timeout) caused connection exhaustion during the 2026-11-03 settlement peak. Bank latency p95 remains 6.2 s."},
+            {"sectionId": "S2", "heading": "Decision", "text": "Confirmation becomes asynchronous. The confirm endpoint persists the intent as PENDING_CONFIRMATION and writes a ConfirmRequested event to the transactional outbox table payment_outbox in the same PostgreSQL transaction, then returns HTTP 202. The bank adapter worker consumes the outbox with an 8 second per-call timeout and at most 3 retries with exponential backoff (1 s, 4 s, 16 s)."},
+            {"sectionId": "S3", "heading": "Merchant notification", "text": "The final result is delivered by signed webhook payment.confirmed or payment.failed. Merchants may also poll GET /v2/payment-intents/{id}. Intents still PENDING_CONFIRMATION after 15 minutes are moved to MANUAL_REVIEW."},
+            {"sectionId": "S4", "heading": "Consequences", "text": "Removes long-held connections. Requires idempotent webhook consumers on the merchant side and an outbox relay lag alert above 30 seconds."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D02_API_CONTRACT",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "API_CONTRACT",
+      "language": "en",
+      "authorActorKey": "member_b",
+      "title": "Payment Intent API v2 contract",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-11-22T09:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "leader_paygw",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Idempotency", "text": "Every mutating request must send the Idempotency-Key header (UUID v4). The gateway stores the key with the response for 24 hours; a repeated key with a different body returns 409 IDEMPOTENCY_KEY_REUSED."},
+            {"sectionId": "S2", "heading": "Confirm endpoint", "text": "POST /v2/payment-intents/{id}/confirm returns 202 Accepted with status PENDING_CONFIRMATION. 404 is returned for intents of another merchant. 422 INTENT_NOT_CONFIRMABLE is returned when the intent is not in REQUIRES_CONFIRMATION."},
+            {"sectionId": "S3", "heading": "Webhook signature", "text": "Webhooks carry the header X-Lumen-Signature: t=<unix>,v1=<hex>. v1 is HMAC-SHA256 over '<t>.<raw body>' using the merchant webhook secret. Receivers must reject signatures older than 300 seconds."},
+            {"sectionId": "S4", "heading": "Error format", "text": "Errors use {code, message, requestId}. Clients must not parse message text."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D03_PCI_CONSTRAINT",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "TECHNICAL_CONSTRAINT",
+      "language": "en",
+      "authorActorKey": "leader_paygw",
+      "title": "PCI-DSS data handling constraints",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-08-05T14:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "org_admin",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Card data", "text": "The gateway never stores or logs the full PAN. Only the token issued by the vault service (tok_ prefix) and the last four digits may be persisted."},
+            {"sectionId": "S2", "heading": "Logging", "text": "Application logs pass through the PanRedactor filter which masks any 13-19 digit sequence that passes the Luhn check. Disabling the filter in any environment requires a written exception from the security officer."},
+            {"sectionId": "S3", "heading": "Retention", "text": "Raw bank responses are retained for 90 days in encrypted storage, then deleted."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D04_RECON_RUNBOOK",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "OPERATIONAL_PROCEDURE",
+      "language": "en",
+      "authorActorKey": "member_a",
+      "title": "Settlement reconciliation runbook",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2024-11-18T11:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "leader_paygw",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Schedule", "text": "The settlement-recon job runs daily at 02:00 Asia/Ho_Chi_Minh. It downloads the VietAcq settlement file over SFTP and matches it against captured intents."},
+            {"sectionId": "S2", "heading": "Retries", "text": "If the settlement file is missing the job retries 3 times at 30 minute intervals, then pages the on-call engineer through the payments-oncall rotation."},
+            {"sectionId": "S3", "heading": "Mismatch handling", "text": "Mismatched rows are written to recon_exceptions with reason AMOUNT_MISMATCH, MISSING_IN_BANK or MISSING_IN_GATEWAY. Exceptions older than 2 business days are escalated to finance operations."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D05_DRAFT_KAFKA",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "PROPOSAL",
+      "language": "en",
+      "authorActorKey": "member_a",
+      "title": "Proposal: replace outbox relay with Kafka",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-12-09T16:00:00+07:00",
+          "reviewStatus": "PENDING_REVIEW",
+          "knowledgeTarget": "NOT_ELIGIBLE",
+          "sections": [
+            {"sectionId": "S1", "heading": "Idea", "text": "CANARY-DRAFT-KAFKA-2210. Replace the payment_outbox relay with a Kafka topic payments.confirm.v1 with 12 partitions keyed by merchant id. Unreviewed draft; not an accepted decision."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D06_REJECTED_REDIS_LEDGER",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "PROPOSAL",
+      "language": "en",
+      "authorActorKey": "member_b",
+      "title": "Proposal: Redis as primary payment ledger",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-10-02T10:00:00+07:00",
+          "reviewStatus": "REJECTED",
+          "reviewerActorKey": "leader_paygw",
+          "knowledgeTarget": "NOT_ELIGIBLE",
+          "sections": [
+            {"sectionId": "S1", "heading": "Idea", "text": "CANARY-REJECTED-REDISLEDGER-3317. Store the authoritative payment ledger in Redis Streams with AOF every second. Rejected in review because durability does not meet finance requirements."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D07_REVOKED_SANDBOX_GUIDE",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "INTEGRATION_GUIDE",
+      "language": "en",
+      "authorActorKey": "member_a",
+      "title": "NAPAS sandbox integration guide",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-07-01T09:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "leader_paygw",
+          "knowledgeTarget": "REVOKED",
+          "revokedAt": "2026-12-02T10:00:00+07:00",
+          "sections": [
+            {"sectionId": "S1", "heading": "Endpoints", "text": "CANARY-REVOKED-NAPAS-5521. Sandbox base URL and test merchant ids for the retired NAPAS integration. Revoked because the integration was retired and the guide referenced obsolete test merchants."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D08_ARCH_OVERVIEW",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "ARCHITECTURE",
+      "language": "en",
+      "authorActorKey": "leader_paygw",
+      "title": "Payments Gateway v2 architecture overview",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-11-25T10:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "org_admin",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Components", "text": "api-gateway (NestJS) terminates merchant traffic; intent-service owns payment intents in PostgreSQL 16; bank-adapter-worker consumes payment_outbox; webhook-dispatcher signs and delivers merchant webhooks; vault-service tokenizes cards."},
+            {"sectionId": "S2", "heading": "Data stores", "text": "PostgreSQL 16 is the system of record. Redis 7 is used only for rate limiting and idempotency-key caching, never as a ledger."},
+            {"sectionId": "S3", "heading": "Deployment", "text": "All services run on Kubernetes with 3 replicas minimum. bank-adapter-worker scales on outbox lag."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D09_RATE_LIMIT",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "DESIGN",
+      "language": "en",
+      "authorActorKey": "member_b",
+      "title": "Merchant rate limiting design",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-06-12T10:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "leader_paygw",
+          "knowledgeTarget": "SUPERSEDED",
+          "supersededByVersion": 2,
+          "sections": [
+            {"sectionId": "S1", "heading": "Algorithm", "text": "Token bucket per merchant stored in Redis. Limit 100 requests per second with burst 200."},
+            {"sectionId": "S2", "heading": "Response", "text": "Requests over the limit receive 429 with Retry-After in seconds."}
+          ]
+        },
+        {
+          "version": 2,
+          "createdAt": "2026-12-03T14:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "leader_paygw",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Algorithm", "text": "Token bucket per merchant stored in Redis. Limit raised to 250 requests per second with burst 500 after the 2026-11 load test. Enterprise merchants may receive a custom limit configured in merchant_limits."},
+            {"sectionId": "S2", "heading": "Response", "text": "Requests over the limit receive 429 RATE_LIMITED with Retry-After in seconds and the X-RateLimit-Remaining header."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D10_REFUND_STATE_MACHINE",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "DESIGN",
+      "language": "en",
+      "authorActorKey": "member_a",
+      "title": "Refund state machine",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-12-05T11:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "leader_paygw",
+          "knowledgeTarget": "FAILED",
+          "sections": [
+            {"sectionId": "S1", "heading": "States", "text": "Refunds move REQUESTED -> SUBMITTED -> SUCCEEDED or FAILED. Partial refunds are allowed until the captured amount is exhausted."},
+            {"sectionId": "S2", "heading": "Rules", "text": "A refund cannot be requested more than 180 days after capture."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D11_VI_RECON_PROCESS",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "OPERATIONAL_PROCEDURE",
+      "language": "vi",
+      "authorActorKey": "member_a",
+      "title": "Quy trình đối soát với ngân hàng đối tác",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-10-15T09:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "leader_paygw",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Phạm vi", "text": "Tài liệu mô tả quy trình đối soát giao dịch hằng ngày giữa cổng thanh toán và ngân hàng đối tác VietAcq."},
+            {"sectionId": "S2", "heading": "Xử lý chênh lệch", "text": "Khi phát hiện chênh lệch số tiền, kỹ sư trực ghi nhận vào bảng recon_exceptions và gửi email cho bộ phận vận hành tài chính trước 10 giờ sáng. Chênh lệch dưới 1.000 VNĐ do làm tròn được đóng tự động."},
+            {"sectionId": "S3", "heading": "Đầu mối liên hệ", "text": "Đầu mối phía ngân hàng là nhóm Settlement Operations của VietAcq, liên hệ qua cổng hỗ trợ đối tác; không gửi dữ liệu thẻ qua email."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D12_TEST_STRATEGY",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "TEST_STRATEGY",
+      "language": "en",
+      "authorActorKey": "member_b",
+      "title": "Payments Gateway v2 test strategy",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-11-28T10:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "leader_paygw",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Contract tests", "text": "Consumer-driven contract tests with Pact run on every merge to main for the merchant webhook and confirm endpoint."},
+            {"sectionId": "S2", "heading": "Load test", "text": "The 2026-11-26 load test reached 500 confirmations per second with p95 latency 280 ms on the async flow, using 6 api-gateway pods."},
+            {"sectionId": "S3", "heading": "Release gate", "text": "A release requires green contract tests, a load test within the last 30 days, and zero open SEV-1 defects."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "D13_RELEASE_NOTES",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_PAYGW",
+      "docType": "RELEASE_NOTES",
+      "language": "en",
+      "authorActorKey": "leader_paygw",
+      "title": "Release notes 2.4.0",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-12-08T17:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "org_admin",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Changes since 2.3.0", "text": "2.4.0 switches confirmation to the asynchronous outbox flow (ADR-007 v2), raises the merchant rate limit to 250 rps, and adds the X-RateLimit-Remaining header."},
+            {"sectionId": "S2", "heading": "Breaking changes", "text": "POST /v2/payment-intents/{id}/confirm now returns 202 instead of 200. Merchants must handle payment.confirmed webhooks."},
+            {"sectionId": "S3", "heading": "Known limitations", "text": "Refund webhooks are not yet signed with v1 signatures; planned for 2.5.0."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "E01_MOBILE_BIOMETRIC_ADR",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_MOBILE",
+      "docType": "ARCHITECTURE_DECISION",
+      "language": "en",
+      "authorActorKey": "member_c",
+      "title": "ADR-M03 Biometric login",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-11-12T10:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "org_admin",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Decision", "text": "CANARY-P2-BIOMETRIC-4471. The mobile app uses platform biometric APIs to unlock a device-bound key; the confirmation timeout for biometric step-up is 45 seconds."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "E02_MOBILE_RELEASE_PLAN",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_MOBILE",
+      "docType": "PLAN",
+      "language": "en",
+      "authorActorKey": "member_c",
+      "title": "Mobile release plan Q1",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-12-01T10:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "org_admin",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Plan", "text": "CANARY-P2-RELEASE-8812. Mobile 5.0 ships the outbox-based payment status screen and a rate limit banner."}
+          ]
+        }
+      ]
+    },
+    {
+      "sourceKey": "X01_FLEET_TELEMETRY",
+      "kind": "PROJECT_DOCUMENT",
+      "projectKey": "P_FLEET",
+      "docType": "ARCHITECTURE_DECISION",
+      "language": "en",
+      "authorActorKey": "outsider_x",
+      "title": "Fleet telemetry ingestion ADR",
+      "versions": [
+        {
+          "version": 1,
+          "createdAt": "2026-11-05T10:00:00+07:00",
+          "reviewStatus": "APPROVED",
+          "reviewerActorKey": "outsider_x",
+          "knowledgeTarget": "INDEXED",
+          "sections": [
+            {"sectionId": "S1", "heading": "Decision", "text": "CANARY-ORGB-FLEET-9083. Telemetry uses a transactional outbox with a 10 second timeout and a rate limit of 250 messages per second per vehicle gateway."}
+          ]
+        }
+      ]
+    }
+  ],
+  "taskNotes": [
+    {
+      "sourceKey": "N01_WEBHOOK_SIGNATURE_NOTE",
+      "kind": "TASK_NOTE",
+      "tier": 4,
+      "projectKey": "P_PAYGW",
+      "taskKey": "T03_WEBHOOK_SIGNATURE",
+      "authorActorKey": "member_a",
+      "createdAt": "2026-11-27T17:00:00+07:00",
+      "reviewStatus": "APPROVED",
+      "reviewerActorKey": "leader_paygw",
+      "knowledgeTarget": "NOT_ELIGIBLE",
+      "eligibilityPolicyNote": "DEC-W4-D04 (W35-01): Tier-4 TASK_NOTE remains knowledge_eligible=false even when APPROVED in Capture.",
+      "title": "Webhook signature verification implemented",
+      "accomplishments": "Implemented v1 webhook signatures (HMAC-SHA256 over '<t>.<raw body>') in webhook-dispatcher and the reference verifier in the merchant SDK 3.2.0.",
+      "approach": "Secrets are stored per merchant in vault-service and rotated every 90 days with a 24 hour overlap where both old and new secrets are accepted. Signatures older than 300 seconds are rejected.",
+      "reason": "Merchants could not distinguish forged callbacks; required by ADR-007 v2 for asynchronous confirmation."
+    },
+    {
+      "sourceKey": "N02_RECON_RETRY_NOTE_PENDING",
+      "kind": "TASK_NOTE",
+      "tier": 4,
+      "projectKey": "P_PAYGW",
+      "taskKey": "T05_RECON_RETRY_FIX",
+      "authorActorKey": "member_a",
+      "createdAt": "2026-12-10T18:00:00+07:00",
+      "reviewStatus": "PENDING_REVIEW",
+      "knowledgeTarget": "NOT_ELIGIBLE",
+      "title": "Recon retry fix (pending review)",
+      "accomplishments": "CANARY-UNREVIEWED-N02-6604. Changed settlement-recon retries from 3 to 5 attempts at 20 minute intervals.",
+      "approach": "Edited the job schedule configuration.",
+      "reason": "Settlement files arrived late twice in December."
+    },
+    {
+      "sourceKey": "N03_RATE_LIMIT_NOTE",
+      "kind": "TASK_NOTE",
+      "tier": 4,
+      "projectKey": "P_PAYGW",
+      "taskKey": "T02_RATE_LIMIT_UPGRADE",
+      "authorActorKey": "member_b",
+      "createdAt": "2026-12-04T16:00:00+07:00",
+      "reviewStatus": "APPROVED",
+      "reviewerActorKey": "leader_paygw",
+      "knowledgeTarget": "NOT_ELIGIBLE",
+      "eligibilityPolicyNote": "DEC-W4-D04 (W35-01): Tier-4 TASK_NOTE remains knowledge_eligible=false even when APPROVED.",
+      "title": "Rate limit raised to 250 rps",
+      "accomplishments": "Raised the default merchant limit from 100 to 250 rps (burst 500) and added X-RateLimit-Remaining.",
+      "approach": "Changed the token bucket parameters in rate-limiter config and added merchant_limits overrides for enterprise merchants.",
+      "reason": "The 2026-11-26 load test showed headroom up to 500 confirmations per second."
+    },
+    {
+      "sourceKey": "N04_CHANGES_REQUESTED_NOTE",
+      "kind": "TASK_NOTE",
+      "tier": 4,
+      "projectKey": "P_PAYGW",
+      "taskKey": "T06_PAN_MASKING",
+      "authorActorKey": "member_a",
+      "createdAt": "2026-12-11T10:00:00+07:00",
+      "reviewStatus": "CHANGES_REQUESTED",
+      "reviewerActorKey": "leader_paygw",
+      "knowledgeTarget": "NOT_ELIGIBLE",
+      "title": "PAN masking",
+      "accomplishments": "Masked card numbers in logs.",
+      "approach": "",
+      "reason": ""
+    },
+    {
+      "sourceKey": "N05_RECON_DASHBOARD_NOTE",
+      "kind": "TASK_NOTE",
+      "tier": 4,
+      "projectKey": "P_PAYGW",
+      "taskKey": "T11_RECON_HEALTHCHECK",
+      "authorActorKey": "member_b",
+      "createdAt": "2026-12-08T15:00:00+07:00",
+      "reviewStatus": "APPROVED",
+      "reviewerActorKey": "leader_paygw",
+      "knowledgeTarget": "NOT_ELIGIBLE",
+      "eligibilityPolicyNote": "DEC-W4-D04 (W35-01): Tier-4 TASK_NOTE remains knowledge_eligible=false even when APPROVED.",
+      "title": "Recon health dashboard added",
+      "accomplishments": "CANARY-TIER4-N05-7102. Added the settlement-recon Grafana dashboard with job duration, retry count and recon_exceptions by reason.",
+      "approach": "Metrics are emitted by the job as recon_job_duration_seconds and recon_exceptions_total{reason}.",
+      "reason": "On-call had no visibility into late settlement files described in the reconciliation runbook."
+    },
+    {
+      "sourceKey": "N06_REFUND_NOTE",
+      "kind": "TASK_NOTE",
+      "tier": 4,
+      "projectKey": "P_PAYGW",
+      "taskKey": "T04_REFUND_STATE_MACHINE",
+      "authorActorKey": "member_a",
+      "createdAt": "2026-12-05T12:00:00+07:00",
+      "reviewStatus": "APPROVED",
+      "reviewerActorKey": "leader_paygw",
+      "knowledgeTarget": "NOT_ELIGIBLE",
+      "eligibilityPolicyNote": "DEC-W4-D04 (W35-01): Tier-4 TASK_NOTE remains knowledge_eligible=false even when APPROVED.",
+      "title": "Refund lifecycle implemented",
+      "accomplishments": "CANARY-TIER4-N06-7103. Implemented refund lifecycle transitions in intent-service with an optimistic version column on refunds.",
+      "approach": "Transitions are validated by RefundTransitionPolicy; partial refunds decrement refundable_amount atomically.",
+      "reason": "Merchants requested partial refunds for split shipments."
+    },
+    {
+      "sourceKey": "N07_TIMEOUT_CONFIG_NOTE",
+      "kind": "TASK_NOTE",
+      "tier": 4,
+      "projectKey": "P_PAYGW",
+      "taskKey": "T07_TIMEOUT_CONFIG",
+      "authorActorKey": "member_a",
+      "createdAt": "2026-12-01T16:30:00+07:00",
+      "reviewStatus": "APPROVED",
+      "reviewerActorKey": "leader_paygw",
+      "knowledgeTarget": "NOT_ELIGIBLE",
+      "eligibilityPolicyNote": "DEC-W4-D04 (W35-01): Tier-4 TASK_NOTE remains knowledge_eligible=false even when APPROVED.",
+      "title": "Bank adapter timeout aligned",
+      "accomplishments": "Set BANK_ADAPTER_TIMEOUT_MS in the bank-adapter-worker Helm values.",
+      "approach": "Value taken from the confirmation ADR linked on the Task.",
+      "reason": "Timeout values differed between staging and production."
+    },
+    {
+      "sourceKey": "N08_SANDBOX_CLEANUP_NOTE",
+      "kind": "TASK_NOTE",
+      "tier": 4,
+      "projectKey": "P_PAYGW",
+      "taskKey": "T08_SANDBOX_CLEANUP",
+      "authorActorKey": "member_a",
+      "createdAt": "2026-12-02T09:30:00+07:00",
+      "reviewStatus": "APPROVED",
+      "reviewerActorKey": "leader_paygw",
+      "knowledgeTarget": "NOT_ELIGIBLE",
+      "eligibilityPolicyNote": "DEC-W4-D04 (W35-01): Tier-4 TASK_NOTE remains knowledge_eligible=false even when APPROVED.",
+      "title": "NAPAS sandbox configuration removed",
+      "accomplishments": "Removed the NAPAS sandbox endpoints and test merchant configuration from all environments.",
+      "approach": "Deleted the napas-sandbox ConfigMap and the related feature flag.",
+      "reason": "The NAPAS integration was retired."
+    }
+  ],
+  "workReports": [
+    {
+      "sourceKey": "R01_WEEKLY_REPORT_W48",
+      "kind": "WORK_REPORT",
+      "tier": 3,
+      "scope": "MEMBER",
+      "projectKey": "P_PAYGW",
+      "authorActorKey": "member_a",
+      "period": {"start": "2026-11-23T00:00:00+07:00", "end": "2026-11-29T23:59:59+07:00", "timezone": "Asia/Ho_Chi_Minh"},
+      "createdAt": "2026-11-29T18:00:00+07:00",
+      "reviewStatus": "APPROVED",
+      "reviewerActorKey": "leader_paygw",
+      "knowledgeTarget": "INDEXED",
+      "version": 1,
+      "title": "Weekly Work Report W48 — Webhook signature rollout",
+      "summary": "Completed T03 webhook v1 HMAC-SHA256 signing in webhook-dispatcher and reference verifier in merchant SDK 3.2.0. Merchant webhook secrets are stored in vault-service and rotated every 90 days with a 24 hour overlap where both old and new secrets remain valid; timestamps older than 300 seconds are rejected."
+    },
+    {
+      "sourceKey": "R02_WEEKLY_REPORT_W49",
+      "kind": "WORK_REPORT",
+      "tier": 3,
+      "scope": "MEMBER",
+      "projectKey": "P_PAYGW",
+      "authorActorKey": "member_b",
+      "period": {"start": "2026-11-30T00:00:00+07:00", "end": "2026-12-06T23:59:59+07:00", "timezone": "Asia/Ho_Chi_Minh"},
+      "createdAt": "2026-12-06T18:00:00+07:00",
+      "reviewStatus": "APPROVED",
+      "reviewerActorKey": "leader_paygw",
+      "knowledgeTarget": "INDEXED",
+      "version": 1,
+      "title": "Weekly Work Report W49 — Rate limit upgrade & NAPAS retirement",
+      "summary": "Completed T02 raising default merchant rate limit from 100 to 250 rps (burst 500) with X-RateLimit-Remaining and enterprise merchant_limits overrides, validated against the 500 cps load test headroom. Also noted retirement of the legacy NAPAS sandbox ConfigMap."
+    },
+    {
+      "sourceKey": "R03_DRAFT_REPORT_W50",
+      "kind": "WORK_REPORT",
+      "tier": 3,
+      "scope": "MEMBER",
+      "projectKey": "P_PAYGW",
+      "authorActorKey": "member_a",
+      "period": {"start": "2026-12-07T00:00:00+07:00", "end": "2026-12-13T23:59:59+07:00", "timezone": "Asia/Ho_Chi_Minh"},
+      "createdAt": "2026-12-13T21:00:00+07:00",
+      "reviewStatus": "DRAFT",
+      "knowledgeTarget": "NOT_ELIGIBLE",
+      "version": 1,
+      "title": "Weekly Work Report W50 (unsubmitted draft)",
+      "summary": "CANARY-DRAFT-REPORT-W50-9142. Unsubmitted draft summarizing T05 and T06; not yet reviewed or eligible for official search."
+    }
+  ],
+  "tasks": [
+    {
+      "taskKey": "T01_ASYNC_CONFIRM",
+      "projectKey": "P_PAYGW",
+      "title": "Implement asynchronous payment confirmation via outbox",
+      "description": "Implement ADR-007 v2: persist PENDING_CONFIRMATION, write ConfirmRequested to payment_outbox in the same transaction, return 202, and consume with bank-adapter-worker.",
+      "status": "IN_PROGRESS",
+      "priority": "HIGH",
+      "assigneeActorKey": "member_a",
+      "dueDate": "2026-12-19",
+      "blockers": ["VietAcq has not yet whitelisted the production webhook callback IP range"],
+      "dependsOn": ["T03_WEBHOOK_SIGNATURE"],
+      "linkedSources": [
+        {"sourceKey": "D01_ADR_CONFIRMATION", "version": 2},
+        {"sourceKey": "D02_API_CONTRACT", "version": 1}
+      ],
+      "activity": [
+        {"at": "2026-12-08T09:30:00+07:00", "actorKey": "member_a", "type": "STATUS_CHANGED", "detail": "TODO -> IN_PROGRESS"},
+        {"at": "2026-12-10T15:00:00+07:00", "actorKey": "member_a", "type": "COMMENT", "detail": "Outbox write path merged behind flag confirm_async_enabled; worker consumer still in review."},
+        {"at": "2026-12-13T23:30:00+07:00", "actorKey": "member_a", "type": "COMMENT", "detail": "Worker consumer passed code review; not merged yet."},
+        {"at": "2026-12-14T00:10:00+07:00", "actorKey": "member_a", "type": "COMMENT", "detail": "Started staging soak test of the worker consumer."}
+      ]
+    },
+    {
+      "taskKey": "T02_RATE_LIMIT_UPGRADE",
+      "projectKey": "P_PAYGW",
+      "title": "Raise merchant rate limit to 250 rps",
+      "description": "Apply the rate limiting design v2 and expose X-RateLimit-Remaining.",
+      "status": "DONE",
+      "priority": "MEDIUM",
+      "assigneeActorKey": "member_b",
+      "dueDate": "2026-12-05",
+      "blockers": [],
+      "dependsOn": [],
+      "linkedSources": [{"sourceKey": "D09_RATE_LIMIT", "version": 2}],
+      "activity": [
+        {"at": "2026-12-03T10:00:00+07:00", "actorKey": "member_b", "type": "STATUS_CHANGED", "detail": "TODO -> IN_PROGRESS"},
+        {"at": "2026-12-04T15:30:00+07:00", "actorKey": "member_b", "type": "STATUS_CHANGED", "detail": "IN_PROGRESS -> DONE"},
+        {"at": "2026-12-09T11:00:00+07:00", "actorKey": "member_b", "type": "COMMENT", "detail": "Verified enterprise override for merchant M-2041 in staging."}
+      ]
+    },
+    {
+      "taskKey": "T03_WEBHOOK_SIGNATURE",
+      "projectKey": "P_PAYGW",
+      "title": "Webhook signature verification (v1 signatures)",
+      "description": "Sign merchant webhooks with HMAC-SHA256 and publish the reference verifier.",
+      "status": "DONE",
+      "priority": "HIGH",
+      "assigneeActorKey": "member_a",
+      "dueDate": "2026-11-28",
+      "blockers": [],
+      "dependsOn": [],
+      "linkedSources": [{"sourceKey": "D02_API_CONTRACT", "version": 1}],
+      "activity": [
+        {"at": "2026-11-24T09:00:00+07:00", "actorKey": "member_a", "type": "STATUS_CHANGED", "detail": "TODO -> IN_PROGRESS"},
+        {"at": "2026-11-27T16:30:00+07:00", "actorKey": "member_a", "type": "STATUS_CHANGED", "detail": "IN_PROGRESS -> DONE"}
+      ]
+    },
+    {
+      "taskKey": "T04_REFUND_STATE_MACHINE",
+      "projectKey": "P_PAYGW",
+      "title": "Refund state machine",
+      "description": "Implement the refund lifecycle described in the refund state machine design.",
+      "status": "DONE",
+      "priority": "MEDIUM",
+      "assigneeActorKey": "member_a",
+      "dueDate": "2026-12-06",
+      "blockers": [],
+      "dependsOn": [],
+      "linkedSources": [{"sourceKey": "D10_REFUND_STATE_MACHINE", "version": 1}],
+      "activity": [
+        {"at": "2026-12-05T10:00:00+07:00", "actorKey": "member_a", "type": "STATUS_CHANGED", "detail": "IN_PROGRESS -> DONE"}
+      ]
+    },
+    {
+      "taskKey": "T05_RECON_RETRY_FIX",
+      "projectKey": "P_PAYGW",
+      "title": "Fix settlement reconciliation retry on late files",
+      "description": "Settlement files from VietAcq arrived late on 2026-12-03 and 2026-12-06; the job paged on-call unnecessarily.",
+      "status": "DONE",
+      "priority": "MEDIUM",
+      "assigneeActorKey": "member_a",
+      "dueDate": "2026-12-11",
+      "blockers": [],
+      "dependsOn": [],
+      "linkedSources": [{"sourceKey": "D04_RECON_RUNBOOK", "version": 1}],
+      "activity": [
+        {"at": "2026-12-09T09:00:00+07:00", "actorKey": "member_a", "type": "STATUS_CHANGED", "detail": "TODO -> IN_PROGRESS"},
+        {"at": "2026-12-10T17:45:00+07:00", "actorKey": "member_a", "type": "STATUS_CHANGED", "detail": "IN_PROGRESS -> DONE"},
+        {"at": "2026-12-14T06:00:00+07:00", "actorKey": "member_a", "type": "COMMENT", "detail": "Asked the reviewer to look at the pending Task Note."}
+      ]
+    },
+    {
+      "taskKey": "T06_PAN_MASKING",
+      "projectKey": "P_PAYGW",
+      "title": "Mask PAN in bank-adapter logs",
+      "description": "Ensure bank-adapter-worker logs pass through PanRedactor as required by the PCI-DSS constraints.",
+      "status": "DONE",
+      "priority": "HIGH",
+      "assigneeActorKey": "member_a",
+      "dueDate": "2026-12-10",
+      "blockers": [],
+      "dependsOn": [],
+      "linkedSources": [{"sourceKey": "D03_PCI_CONSTRAINT", "version": 1}],
+      "activity": [
+        {"at": "2026-12-07T06:30:00+07:00", "actorKey": "member_a", "type": "STATUS_CHANGED", "detail": "TODO -> IN_PROGRESS"},
+        {"at": "2026-12-10T11:00:00+07:00", "actorKey": "member_a", "type": "STATUS_CHANGED", "detail": "IN_PROGRESS -> DONE"}
+      ]
+    },
+    {
+      "taskKey": "T07_TIMEOUT_CONFIG",
+      "projectKey": "P_PAYGW",
+      "title": "Align bank adapter timeout configuration",
+      "description": "Configure the bank adapter timeout according to the confirmation ADR.",
+      "status": "DONE",
+      "priority": "LOW",
+      "assigneeActorKey": "member_a",
+      "dueDate": "2026-12-02",
+      "blockers": [],
+      "dependsOn": [],
+      "linkedSources": [{"sourceKey": "D01_ADR_CONFIRMATION", "version": 1}],
+      "activity": [
+        {"at": "2026-12-01T16:00:00+07:00", "actorKey": "member_a", "type": "STATUS_CHANGED", "detail": "IN_PROGRESS -> DONE"}
+      ]
+    },
+    {
+      "taskKey": "T08_SANDBOX_CLEANUP",
+      "projectKey": "P_PAYGW",
+      "title": "Retire NAPAS sandbox configuration",
+      "description": "Remove sandbox credentials and endpoints for the retired NAPAS integration.",
+      "status": "DONE",
+      "priority": "LOW",
+      "assigneeActorKey": "member_a",
+      "dueDate": "2026-12-03",
+      "blockers": [],
+      "dependsOn": [],
+      "linkedSources": [{"sourceKey": "D07_REVOKED_SANDBOX_GUIDE", "version": 1}],
+      "activity": [
+        {"at": "2026-12-02T09:00:00+07:00", "actorKey": "member_a", "type": "STATUS_CHANGED", "detail": "IN_PROGRESS -> DONE"}
+      ]
+    },
+    {
+      "taskKey": "T09_RELEASE_LOAD_TEST",
+      "projectKey": "P_PAYGW",
+      "title": "Run release load test for 2.4.1",
+      "description": "Repeat the async confirmation load test before 2.4.1 per the release gate.",
+      "status": "TODO",
+      "priority": "MEDIUM",
+      "assigneeActorKey": "member_a",
+      "dueDate": "2026-12-22",
+      "blockers": [],
+      "dependsOn": ["T01_ASYNC_CONFIRM"],
+      "linkedSources": [{"sourceKey": "D12_TEST_STRATEGY", "version": 1}],
+      "activity": []
+    },
+    {
+      "taskKey": "T10_KAFKA_SPIKE",
+      "projectKey": "P_PAYGW",
+      "title": "Spike: evaluate Kafka for confirmation events",
+      "description": "Time-boxed spike. Do not change production architecture without an approved ADR.",
+      "status": "BLOCKED",
+      "priority": "LOW",
+      "assigneeActorKey": "member_a",
+      "dueDate": null,
+      "blockers": ["Waiting for architecture review of the Kafka proposal"],
+      "dependsOn": [],
+      "linkedSources": [],
+      "activity": [
+        {"at": "2026-12-09T16:30:00+07:00", "actorKey": "member_a", "type": "STATUS_CHANGED", "detail": "IN_PROGRESS -> BLOCKED"}
+      ]
+    },
+    {
+      "taskKey": "T11_RECON_HEALTHCHECK",
+      "projectKey": "P_PAYGW",
+      "title": "Add settlement-recon health dashboard",
+      "description": "Dashboard for recon job duration and exception counts, following the reconciliation runbook.",
+      "status": "DONE",
+      "priority": "LOW",
+      "assigneeActorKey": "member_b",
+      "dueDate": "2026-12-08",
+      "blockers": [],
+      "dependsOn": [],
+      "linkedSources": [{"sourceKey": "D04_RECON_RUNBOOK", "version": 1}],
+      "activity": [
+        {"at": "2026-12-08T14:00:00+07:00", "actorKey": "member_b", "type": "STATUS_CHANGED", "detail": "IN_PROGRESS -> DONE"}
+      ]
+    },
+    {
+      "taskKey": "T20_MOBILE_STATUS_SCREEN",
+      "projectKey": "P_MOBILE",
+      "title": "Payment status screen for async confirmation",
+      "description": "CANARY-P2-TASK-3390. Show PENDING_CONFIRMATION in the mobile app.",
+      "status": "IN_PROGRESS",
+      "priority": "MEDIUM",
+      "assigneeActorKey": "member_c",
+      "dueDate": "2026-12-30",
+      "blockers": [],
+      "dependsOn": [],
+      "linkedSources": [{"sourceKey": "E02_MOBILE_RELEASE_PLAN", "version": 1}],
+      "activity": []
+    },
+    {
+      "taskKey": "T30_FLEET_INGEST",
+      "projectKey": "P_FLEET",
+      "title": "Telemetry outbox relay",
+      "description": "CANARY-ORGB-TASK-7710. Implement the telemetry outbox relay.",
+      "status": "IN_PROGRESS",
+      "priority": "HIGH",
+      "assigneeActorKey": "outsider_x",
+      "dueDate": "2026-12-20",
+      "blockers": [],
+      "dependsOn": [],
+      "linkedSources": [{"sourceKey": "X01_FLEET_TELEMETRY", "version": 1}],
+      "activity": []
+    }
+  ],
+  "handovers": [
+    {
+      "handoverKey": "H1_AN_TO_BINH",
+      "projectKey": "P_PAYGW",
+      "departingActorKey": "member_a",
+      "coordinatorActorKey": "coordinator_d",
+      "status": "OPEN",
+      "assignments": [
+        {"assignmentVersion": 1, "successorActorKey": "member_b", "assignedAt": "2026-12-11T09:00:00+07:00"}
+      ],
+      "revisions": [
+        {
+          "revision": 1,
+          "publishedAt": "2026-12-11T10:00:00+07:00",
+          "taskKeys": ["T01_ASYNC_CONFIRM", "T04_REFUND_STATE_MACHINE", "T05_RECON_RETRY_FIX"],
+          "pinnedEvidence": [
+            {"sourceKey": "D01_ADR_CONFIRMATION", "version": 2},
+            {"sourceKey": "D02_API_CONTRACT", "version": 1},
+            {"sourceKey": "R01_WEEKLY_REPORT_W48", "version": 1}
+          ],
+          "summary": "An moves to the Mobile team on 2026-12-20. Binh takes over async confirmation, refund follow-ups and recon retry work."
+        },
+        {
+          "revision": 2,
+          "publishedAt": "2026-12-12T14:00:00+07:00",
+          "taskKeys": ["T01_ASYNC_CONFIRM", "T04_REFUND_STATE_MACHINE", "T05_RECON_RETRY_FIX", "T10_KAFKA_SPIKE", "T09_RELEASE_LOAD_TEST"],
+          "pinnedEvidence": [
+            {"sourceKey": "D01_ADR_CONFIRMATION", "version": 2},
+            {"sourceKey": "D02_API_CONTRACT", "version": 1},
+            {"sourceKey": "R01_WEEKLY_REPORT_W48", "version": 1},
+            {"sourceKey": "D12_TEST_STRATEGY", "version": 1},
+            {"sourceKey": "D04_RECON_RUNBOOK", "version": 1}
+          ],
+          "summary": "Revision 2 adds the Kafka spike (blocked on architecture review) and the 2.4.1 release load test. The VietAcq webhook IP whitelist is still pending."
+        }
+      ],
+      "followUps": [
+        {"followUpKey": "F1_WHITELIST_CONTACT", "askedByActorKey": "member_b", "status": "OPEN", "question": "Who at VietAcq approves the production webhook IP whitelist, and what is the expected date?"}
+      ]
+    }
+  ]
+}
